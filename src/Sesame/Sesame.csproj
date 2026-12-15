@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <UseWPF>true</UseWPF>
+    <!-- Only for the tray icon. -->
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationIcon>Assets\sesame.ico</ApplicationIcon>
+    <AssemblyName>Sesame</AssemblyName>
+    <Product>Sesame</Product>
+    <Description>A local, offline password vault</Description>
+    <NoWarn>$(NoWarn);WPF0001;WFO0003</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\sesame.ico" />
+    <Resource Include="Assets\sesame.png" />
+    <Resource Include="Assets\family\*.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\extension\*" LogicalName="ext/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Sesame.Core\Sesame.Core.csproj" />
+  </ItemGroup>
+
+</Project>

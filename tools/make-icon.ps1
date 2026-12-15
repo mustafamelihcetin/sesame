@@ -1,31 +1,31 @@
-﻿# Draws the app icon (a keep with a bright keyhole, teal stone, on a slate squircle)
-# into a multi-size .ico and a 256 px PNG. Each size is drawn at 4x and downsampled.
-# Run once; the output is committed.
-param([string]$Out = "$PSScriptRoot\..\src\Bastion\Assets\bastion.ico")
+﻿# Draws the app icon in the Malthen family style: a brand-colour squircle with a soft top-left light,
+# one large cream symbol filling the tile, one coloured detail. Here: a sesame seed with a keyhole (open sesame), on teal.
+# Each size is drawn at 4x and downsampled. Run once; the output is committed.
+param([string]$Out = "$PSScriptRoot\..\src\Sesame\Assets\sesame.ico")
 
 Add-Type -AssemblyName System.Drawing
 
+function C($a, $r, $g, $b) { [System.Drawing.Color]::FromArgb($a, $r, $g, $b) }
 function P([double]$x, [double]$y, [double]$s) { New-Object System.Drawing.PointF ([single]($x * $s)), ([single]($y * $s)) }
 
-function Draw-Tower($g, [double]$s, [bool]$tiny) {
-    $hi = [System.Drawing.Color]::FromArgb(255, 94, 200, 189)
-    $lo = [System.Drawing.Color]::FromArgb(255, 31, 122, 113)
-    $rect = New-Object System.Drawing.RectangleF 0, 0, $s, $s
-    $stone = New-Object System.Drawing.Drawing2D.LinearGradientBrush $rect, $hi, $lo, 90
-    $t = New-Object System.Drawing.Drawing2D.GraphicsPath
-    # Body with a slight batter (wider at the base); coordinates in 0..1.
-    $t.AddPolygon(@((P 0.335 0.36 $s), (P 0.665 0.36 $s), (P 0.69 0.78 $s), (P 0.31 0.78 $s)))
-    $g.FillPath($stone, $t)
-    # Parapet and three merlons
-    $g.FillRectangle($stone, [single](0.29 * $s), [single](0.30 * $s), [single](0.42 * $s), [single](0.07 * $s))
-    foreach ($x in 0.29, 0.455, 0.62) { $g.FillRectangle($stone, [single]($x * $s), [single](0.215 * $s), [single](0.09 * $s), [single](0.10 * $s)) }
-    # The keyhole: the one bright point, like Kestrel's eye
-    $light = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 236, 250, 247))
-    $r = if ($tiny) { 0.075 } else { 0.06 }
-    $g.FillEllipse($light, [single]((0.5 - $r) * $s), [single]((0.53 - $r) * $s), [single](2 * $r * $s), [single](2 * $r * $s))
-    $k = New-Object System.Drawing.Drawing2D.GraphicsPath
-    $k.AddPolygon(@((P 0.47 0.54 $s), (P 0.53 0.54 $s), (P 0.555 0.68 $s), (P 0.445 0.68 $s)))
-    $g.FillPath($light, $k)
+function Squircle([single]$m, [single]$w, [single]$d) {
+    $sq = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $sq.AddArc($m, $m, $d, $d, 180, 90); $sq.AddArc($m + $w - $d, $m, $d, $d, 270, 90)
+    $sq.AddArc($m + $w - $d, $m + $w - $d, $d, $d, 0, 90); $sq.AddArc($m, $m + $w - $d, $d, $d, 90, 90)
+    $sq.CloseFigure(); $sq
+}
+
+function Seed([double]$s, [double]$dy) {
+    # A sesame seed: a narrow oval, pointed at the top, round at the bottom. Coordinates in 0..1.
+    $p = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $p.AddBezier((P 0.5 (0.10+$dy) $s), (P 0.60 (0.20+$dy) $s), (P 0.75 (0.40+$dy) $s), (P 0.75 (0.60+$dy) $s))
+    $p.AddBezier((P 0.75 (0.60+$dy) $s), (P 0.75 (0.80+$dy) $s), (P 0.64 (0.90+$dy) $s), (P 0.5 (0.90+$dy) $s))
+    $p.AddBezier((P 0.5 (0.90+$dy) $s), (P 0.36 (0.90+$dy) $s), (P 0.25 (0.80+$dy) $s), (P 0.25 (0.60+$dy) $s))
+    $p.AddBezier((P 0.25 (0.60+$dy) $s), (P 0.25 (0.40+$dy) $s), (P 0.40 (0.20+$dy) $s), (P 0.5 (0.10+$dy) $s))
+    $p.CloseFigure()
+    # Seeds are drawn leaning, which also tells them apart from a drop.
+    $m = New-Object System.Drawing.Drawing2D.Matrix
+    $m.RotateAt(-18, (P 0.5 0.52 $s)); $p.Transform($m); $p
 }
 
 function New-Frame([int]$size) {
@@ -34,21 +34,39 @@ function New-Frame([int]$size) {
     $g = [System.Drawing.Graphics]::FromImage($big)
     $g.SmoothingMode = 'AntiAlias'
     $g.Clear([System.Drawing.Color]::Transparent)
+    $tiny = $size -le 24
 
-    $m = [single]($s * 0.01); $w = [single]($s - 2 * $m); $d = [single]($s * 0.45)
-    $sq = New-Object System.Drawing.Drawing2D.GraphicsPath
-    $sq.AddArc($m, $m, $d, $d, 180, 90); $sq.AddArc($m + $w - $d, $m, $d, $d, 270, 90)
-    $sq.AddArc($m + $w - $d, $m + $w - $d, $d, $d, 0, 90); $sq.AddArc($m, $m + $w - $d, $d, $d, 90, 90)
-    $sq.CloseFigure()
+    $m = [single]($s * 0.02); $w = [single]($s - 2 * $m)
+    $sq = Squircle $m $w ([single]($s * 0.46))
     $rect = New-Object System.Drawing.RectangleF 0, 0, $s, $s
-    $bg = New-Object System.Drawing.Drawing2D.LinearGradientBrush $rect, ([System.Drawing.Color]::FromArgb(255, 44, 54, 74)), ([System.Drawing.Color]::FromArgb(255, 16, 20, 30)), 90
+    $bg = New-Object System.Drawing.Drawing2D.LinearGradientBrush $rect, (C 255 72 178 166), (C 255 18 92 86), 60
     $g.FillPath($bg, $sq)
-    $g.TranslateTransform([single]($s / 2), [single]($s / 2)); $g.ScaleTransform(1.12, 1.12); $g.TranslateTransform([single](-$s / 2), [single](-$s / 2))
-    # Faint sky ring behind the bird
-    $ring = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(40, 79, 179, 169)), ([single]($s * 0.02))
-    $g.DrawEllipse($ring, [single]($s * 0.14), [single]($s * 0.14), [single]($s * 0.72), [single]($s * 0.72))
+    # Soft light from the top left, clipped to the tile
+    $g.SetClip($sq)
+    $glow = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $glow.AddEllipse([single](-0.35 * $s), [single](-0.45 * $s), [single](1.1 * $s), [single](1.0 * $s))
+    $gb = New-Object System.Drawing.Drawing2D.PathGradientBrush $glow
+    $gb.CenterPoint = (P 0.12 0.05 $s); $gb.CenterColor = (C 70 255 255 255); $gb.SurroundColors = @((C 0 255 255 255))
+    $g.FillPath($gb, $glow)
+    $g.ResetClip()
 
-    Draw-Tower $g $s ($size -le 24)
+    # Soft shadow, then the keep in cream
+    if (-not $tiny) {
+        $sh = Seed $s 0.025
+        $g.FillPath((New-Object System.Drawing.SolidBrush (C 60 6 40 36)), $sh)
+    }
+    $keep = Seed $s 0
+    $cream = New-Object System.Drawing.Drawing2D.LinearGradientBrush $rect, (C 255 255 251 244), (C 255 238 228 210), 90
+    $g.FillPath($cream, $keep)
+
+    # The keyhole: the one coloured detail
+    $hole = New-Object System.Drawing.SolidBrush (C 255 22 104 97)
+    $r = if ($tiny) { 0.085 } else { 0.07 }
+    $g.FillEllipse($hole, [single]((0.5 - $r) * $s), [single]((0.56 - $r) * $s), [single](2 * $r * $s), [single](2 * $r * $s))
+    $k = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $kw = if ($tiny) { 0.045 } else { 0.035 }
+    $k.AddPolygon(@((P (0.5 - $kw) 0.575 $s), (P (0.5 + $kw) 0.575 $s), (P (0.5 + $kw + 0.02) 0.74 $s), (P (0.5 - $kw - 0.02) 0.74 $s)))
+    $g.FillPath($hole, $k)
     $g.Dispose()
 
     $small = New-Object System.Drawing.Bitmap $size, $size
@@ -62,7 +80,7 @@ function New-Frame([int]$size) {
     , $ms.ToArray()
 }
 
-$sizes = 16, 24, 32, 48, 64, 128, 256
+$sizes = 16, 20, 24, 32, 40, 48, 64, 128, 256
 $frames = $sizes | ForEach-Object { , (New-Frame $_) }
 New-Item -ItemType Directory -Force (Split-Path $Out) | Out-Null
 $fs = [System.IO.File]::Create($Out); $bw = New-Object System.IO.BinaryWriter $fs
@@ -76,5 +94,5 @@ for ($i = 0; $i -lt $sizes.Count; $i++) {
 }
 foreach ($f in $frames) { $bw.Write($f) }
 $bw.Close()
-[System.IO.File]::WriteAllBytes((Join-Path (Split-Path $Out) 'bastion.png'), $frames[-1])
+[System.IO.File]::WriteAllBytes((Join-Path (Split-Path $Out) 'sesame.png'), $frames[-1])
 "wrote $Out"

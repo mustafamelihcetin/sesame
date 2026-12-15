@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Sesame",
+  "version": "0.1.0",
+  "description": "Fills logins from the Sesame vault on this PC. No internet access; fills only when you click.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAt+HsctSr2h3pEW614HjOl3LqjEwxlZHDkYW9+3Y49deiDJ5A/9vGlrALEbA1Uo/hVhwRoxLU61NnCRjor31/dVyGssRQ679uWchgT4JppnI8jA9M5f10Npbn+0sNIwcgwT2DFZgWVfED5abydz4bKstWWG1bWYafnK5E2y3GxzG68vx1wK6xV9XCkWvEKoXV3/pwTZEsf9u6u5YKKBaBJBVoIHRcHP+buuV43zZcvxgB07EU9D6t9u3bKG56C+9WqSsS1DcPHNXV7ds1Q5IzOxmf7gebx59pEX5Dlw0mgu3P+0kVVa5oiKNc/UUsXo2u4jkzfdvEDMieytmi878EwwIDAQAB",
+  "minimum_chrome_version": "116",
+  "permissions": ["nativeMessaging", "activeTab", "scripting"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Sesame",
+    "default_icon": { "16": "icon16.png", "32": "icon32.png", "48": "icon48.png", "128": "icon128.png" }
+  },
+  "icons": { "16": "icon16.png", "32": "icon32.png", "48": "icon48.png", "128": "icon128.png" },
+  "commands": {
+    "_execute_action": { "suggested_key": { "default": "Ctrl+Shift+L" }, "description": "Open Sesame" }
+  },
+  "content_security_policy": { "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'none'" }
+}

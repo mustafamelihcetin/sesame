@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Sesame.Core/Sesame.Core.csproj" />
+    <Project Path="src/Sesame/Sesame.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Sesame.Tests/Sesame.Tests.csproj" />
+  </Folder>
+</Solution>

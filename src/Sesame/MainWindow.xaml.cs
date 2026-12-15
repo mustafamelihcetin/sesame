@@ -1,0 +1,869 @@
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Threading;
+using Sesame.Bridge;
+using Sesame.Controls;
+using Sesame.Core.Bridge;
+using Sesame.Core.Crypto;
+using Sesame.Core.Tools;
+using Sesame.Core.Vault;
+using Microsoft.Win32;
+
+namespace Sesame;
+
+public partial class MainWindow : Window, IBridgeHost
+{
+    // SESAME_DIR lets tests run against a throwaway vault.
+    private static readonly string Dir = Environment.GetEnvironmentVariable("SESAME_DIR") is { Length: > 0 } d ? d
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Sesame");
+    private static readonly string VaultPath = Path.Combine(Dir, "vault.sesame");
+    private static readonly string KeyPath = Path.Combine(Dir, "vault.skey");
+    private static readonly string ExtensionDir = Path.Combine(Dir, "chrome-extension");
+    private static readonly TimeSpan IdleLock = TimeSpan.FromMinutes(5);
+
+    private Vault? _vault;
+    private Entry? _current;
+    private HealthReport? _health;
+    private bool _isNew, _pwdDirty, _syncingPwd, _helloSupported;
+    private Settings _settings = Settings.Load(Dir);
+    private PipeServer? _pipe;
+    private readonly DispatcherTimer _idle = new() { Interval = TimeSpan.FromSeconds(15) };
+    private readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(2.5) };
+
+    private bool FirstRun => !File.Exists(VaultPath);
+    private bool HelloEnabled => File.Exists(Hello.FileIn(Dir));
+    private bool HelloAllowedNow => HelloEnabled && _helloSupported && DateTimeOffset.UtcNow - _settings.LastPasswordUnlock < Hello.PasswordEvery;
+    private IntPtr Hwnd => new WindowInteropHelper(this).Handle;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        ApplyText();
+
+        _idle.Tick += (_, _) => { if (_vault is not null && Idle() > IdleLock) Lock(); };
+        _idle.Start();
+        _toastTimer.Tick += (_, _) => { Toast.Visibility = Visibility.Collapsed; _toastTimer.Stop(); };
+        SystemEvents.SessionSwitch += OnSessionSwitch;
+        SystemEvents.PowerModeChanged += OnPowerMode;
+
+        // Hidden from screenshots and recordings; QA runs against a throwaway vault may opt out to check the design.
+        bool allowCapture = Environment.GetEnvironmentVariable("SESAME_QA_CAPTURE") == "1" && Environment.GetEnvironmentVariable("SESAME_DIR") is not null;
+        SourceInitialized += (_, _) =>
+        {
+            if (!allowCapture) SetWindowDisplayAffinity(Hwnd, WdaExcludeFromCapture);
+            RegisterHotKey(Hwnd, HotKeyId, ModControl | ModAlt | ModNoRepeat, (uint)KeyInterop.VirtualKeyFromKey(Key.P));
+            HwndSource.FromHwnd(Hwnd).AddHook(WndProc);
+        };
+        Loaded += async (_, _) =>
+        {
+            _helloSupported = await Hello.IsSupportedAsync();
+            ShowLock();
+            if (HelloAllowedNow) OnHelloUnlock(this, new RoutedEventArgs());
+        };
+
+        try { Pipe.Register(Dir); ExtensionFiles.Extract(ExtensionDir); } catch { /* the app works without the browser bridge */ }
+        var bridge = new BridgeService(this);
+        _pipe = new PipeServer(req => Dispatcher.InvokeAsync(() => bridge.HandleAsync(req)).Task.Unwrap(), TrustOriginAsync);
+        _pipe.Start();
+        _tray = new Tray(this);
+        new WindowInteropHelper(this).EnsureHandle(); // hotkey works even when started hidden in the tray
+    }
+
+    private Tray? _tray;
+    private bool _quitting, _toldTray;
+
+    public bool IsUnlocked => _vault is not null;
+    public int EntryCount => _vault?.Entries.Count ?? 0;
+    public void LockNow() => Lock();
+
+    public void CopyNewPassword()
+    {
+        if (SecureClipboard.CopySecret(PasswordGenerator.Generate())) _tray?.Notify(Loc.T("New password copied — clears in 20 s", "Yeni parola kopyalandı — 20 sn sonra silinir"));
+    }
+
+    public void Quit()
+    {
+        _quitting = true;
+        Close();
+        Application.Current.Shutdown();
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        // The close button hides to the tray, so the Chrome extension and Ctrl+Alt+P keep working.
+        if (!_quitting)
+        {
+            e.Cancel = true;
+            Hide();
+            if (!_toldTray) { _toldTray = true; _tray?.Notify(Loc.T("Still running here. Right-click to quit.", "Burada çalışmaya devam ediyor. Çıkmak için sağ tıkla.")); }
+            return;
+        }
+        _tray?.Dispose();
+        SystemEvents.SessionSwitch -= OnSessionSwitch;
+        SystemEvents.PowerModeChanged -= OnPowerMode;
+        UnregisterHotKey(Hwnd, HotKeyId);
+        _pipe?.Dispose();
+        Lock();
+        SecureClipboard.ClearNow();
+        base.OnClosing(e);
+    }
+
+    // ── Text ───────────────────────────────────────────────────────────────
+
+    private void ApplyText()
+    {
+        SearchHint.Text = Loc.T("Search sites and usernames", "Site veya kullanıcı adı ara");
+        ImportLabel.Text = Loc.T("Import", "İçe aktar");
+        SecurityLabel.Text = Loc.T("Security", "Güvenlik");
+        BackupLabel.Text = Loc.T("Back up", "Yedekle");
+        LockLabel.Text = Loc.T("Lock", "Kilitle");
+        NewLabel.Text = Loc.T("New", "Yeni");
+        HelloLabel.Text = Loc.T("Unlock with Windows Hello", "Windows Hello ile aç");
+        LTitle.Text = Loc.T("Name", "Ad");
+        LUrl.Text = Loc.T("Website", "Web sitesi");
+        LUser.Text = Loc.T("Username or email", "Kullanıcı adı veya e-posta");
+        LPwd.Text = Loc.T("Password", "Parola");
+        LNotes.Text = Loc.T("Notes", "Notlar");
+        FFav.Content = Loc.T("Favourite", "Sık kullanılan");
+        FCritical.Content = Loc.T("Ask for Windows Hello", "Windows Hello sor");
+        SaveButton.Content = Loc.T("Save", "Kaydet");
+        DeleteButton.Content = Loc.T("Delete", "Sil");
+        MenuCopyPwd.Header = Loc.T("Copy password", "Parolayı kopyala");
+        MenuCopyUser.Header = Loc.T("Copy username", "Kullanıcı adını kopyala");
+        MenuOpen.Header = Loc.T("Open website", "Siteyi aç");
+        MenuDelete.Header = Loc.T("Delete", "Sil");
+        NoSelectionText.Text = Loc.T("Pick a login, or add a new one.\nCtrl+Alt+P opens Sesame anywhere.",
+                                     "Bir kayıt seç ya da yeni ekle.\nCtrl+Alt+P her yerden açar.");
+
+        SecHeading.Text = Loc.T("Security", "Güvenlik");
+        SecIntro.Text = Loc.T("Sesame never goes online. These settings keep your passwords safe.",
+                              "Sesame hiç internete çıkmaz. Bu ayarlar parolalarını korur.");
+        SecHelloTitle.Text = "Windows Hello";
+        SecExtTitle.Text = Loc.T("Chrome extension", "Chrome eklentisi");
+        SecPwdTitle.Text = Loc.T("Change master password", "Ana parolayı değiştir");
+        LCur.Text = Loc.T("Current password", "Şu anki parola");
+        LNew1.Text = Loc.T("New password", "Yeni parola");
+        LNew2.Text = Loc.T("Type it again", "Tekrar yaz");
+        ChangePwd.Content = Loc.T("Change password", "Parolayı değiştir");
+        SecPcTitle.Text = Loc.T("This PC", "Bu bilgisayar");
+        SecPcText.Text = Loc.T("These keep malware out.", "Bunlar zararlı yazılımı dışarıda tutar.");
+        FamilyHeader.Text = Loc.T("Also by Malthen", "Malthen'den");
+        KestrelText.Text = Loc.T("Keeps your PC clean and fast", "Bilgisayarını temiz ve hızlı tutar");
+        ExtFolder.Content = Loc.T("Open folder", "Klasörü aç");
+        ExtUnpair.Content = Loc.T("Disconnect", "Bağlantıyı kes");
+
+        Tip(CopyUser, "Copy username", "Kullanıcı adını kopyala");
+        Tip(CopyPwd, "Copy password", "Parolayı kopyala");
+        Tip(ShowPwd, "Show", "Göster");
+        Tip(GenPwd, "New password", "Yeni parola");
+    }
+
+    private static void Tip(Button b, string en, string tr)
+    {
+        ToolTipService.SetToolTip(b, Loc.T(en, tr));
+        System.Windows.Automation.AutomationProperties.SetName(b, en);
+    }
+
+    // ── Lock screen ────────────────────────────────────────────────────────
+
+    private void ShowLock()
+    {
+        bool first = FirstRun;
+        LockTitle.Text = first ? Loc.T("Create your vault", "Kasanı oluştur") : Loc.T("Sesame is locked", "Sesame kilitli");
+        LockHint.Text = first
+            ? Loc.T("Pick a long master password. A few random words work well.\nIt can't be recovered, so don't lose it.",
+                    "Uzun bir ana parola seç. Birkaç rastgele kelime iyi olur.\nKurtarılamaz, unutma.")
+            : HelloEnabled && !HelloAllowedNow && _helloSupported
+                ? Loc.T("Weekly check: type your master password.", "Haftalık kontrol: ana parolanı yaz.")
+                : Loc.T("Enter your master password.", "Ana parolanı yaz.");
+        PwdLabel.Text = Loc.T("Master password", "Ana parola");
+        ConfirmLabel.Text = Loc.T("Type it again", "Tekrar yaz");
+        ConfirmRow.Visibility = first ? Visibility.Visible : Visibility.Collapsed;
+        HelloButton.Visibility = !first && HelloAllowedNow ? Visibility.Visible : Visibility.Collapsed;
+        UnlockButton.Content = first ? Loc.T("Create vault", "Kasayı oluştur") : Loc.T("Unlock", "Kilidi aç");
+        LockError.Visibility = Visibility.Collapsed;
+        Working.Visibility = Visibility.Collapsed;
+        UnlockButton.IsEnabled = HelloButton.IsEnabled = true;
+        LockView.Visibility = Visibility.Visible;
+        VaultView.Visibility = SearchHost.Visibility = TitleActions.Visibility = Visibility.Collapsed;
+        Master.Focus();
+    }
+
+    private void OnMasterKey(object sender, KeyEventArgs e) { if (e.Key == Key.Enter) OnUnlock(sender, e); }
+
+    private async void OnUnlock(object sender, RoutedEventArgs e)
+    {
+        string pwd = Master.Password;
+        bool first = FirstRun;
+        if (pwd.Length == 0) { Fail(Loc.T("Type your master password.", "Ana parolanı yaz.")); return; }
+        if (first)
+        {
+            if (pwd != Confirm.Password) { Fail(Loc.T("The two passwords don't match.", "İki parola aynı değil.")); return; }
+            if (pwd.Length < 12) { Fail(Loc.T("At least 12 characters.", "En az 12 karakter.")); return; }
+        }
+
+        Busy(first ? Loc.T("Creating your vault…", "Kasan oluşturuluyor…") : Loc.T("Unlocking…", "Kilit açılıyor…"));
+        try
+        {
+            var v = await Task.Run(() =>
+            {
+                if (first)
+                {
+                    Directory.CreateDirectory(Dir);
+                    var key = KeyFile.Generate();
+                    KeyFile.Write(KeyPath, key);
+                    return Vault.Create(VaultPath, pwd, key);
+                }
+                if (!File.Exists(KeyPath)) throw new FileNotFoundException();
+                return Vault.Open(VaultPath, pwd, KeyFile.Read(KeyPath));
+            });
+            Master.Clear(); Confirm.Clear();
+            _settings.LastPasswordUnlock = DateTimeOffset.UtcNow;
+            _settings.Save(Dir);
+            Opened(v);
+            if (first) ShowToast(Loc.T("Vault ready. Back it up to a USB stick.", "Kasa hazır. Bir USB belleğe yedekle."), 5);
+        }
+        catch (WrongCredentialsException) { Fail(Loc.T("That password isn't right.", "Parola doğru değil.")); Master.SelectAll(); }
+        catch (FileNotFoundException) { Fail(Loc.T("Key file missing. Copy vault.skey from your backup to ", "Anahtar dosyası yok. Yedekteki vault.skey'i şuraya kopyala: ") + Dir); }
+        catch (Exception ex) { Fail(ex.Message); }
+        finally { NotBusy(); }
+    }
+
+    private async void OnHelloUnlock(object sender, RoutedEventArgs e)
+    {
+        Busy(Loc.T("Waiting for Windows Hello…", "Windows Hello bekleniyor…"));
+        try
+        {
+            var v = await Hello.UnlockAsync(VaultPath, Dir);
+            if (v is not null) Opened(v);
+        }
+        catch (WrongCredentialsException)
+        {
+            await Hello.DisableAsync(Dir);
+            Fail(Loc.T("Windows Hello didn't work. Use your password, then turn Hello on again in Security.",
+                       "Windows Hello olmadı. Parolanla aç, sonra Güvenlik'ten Hello'yu yeniden aç."));
+            ShowLock();
+        }
+        catch (Exception ex) { Fail(ex.Message); }
+        finally { NotBusy(); }
+    }
+
+    private void Busy(string text)
+    {
+        UnlockButton.IsEnabled = HelloButton.IsEnabled = false;
+        LockError.Visibility = Visibility.Collapsed;
+        Working.Text = text;
+        Working.Visibility = Visibility.Visible;
+    }
+
+    private void NotBusy() { UnlockButton.IsEnabled = HelloButton.IsEnabled = true; Working.Visibility = Visibility.Collapsed; }
+
+    private void Fail(string text) { LockError.Text = text; LockError.Visibility = Visibility.Visible; }
+
+    private void Lock()
+    {
+        if (_vault is null) return;
+        _vault.Dispose();
+        _vault = null;
+        _current = null;
+        _health = null;
+        List.ItemsSource = null;
+        ClearDetail();
+        Search.Clear();
+        CurPwd.Clear(); NewPwd1.Clear(); NewPwd2.Clear();
+        ShowLock();
+    }
+
+    private void OnLock(object sender, RoutedEventArgs e) => Lock();
+    private void OnLockCmd(object sender, ExecutedRoutedEventArgs e) => Lock();
+
+    private void OnSessionSwitch(object? sender, SessionSwitchEventArgs e)
+    {
+        if (e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.ConsoleDisconnect or SessionSwitchReason.RemoteDisconnect)
+            Dispatcher.Invoke(Lock);
+    }
+
+    private void OnPowerMode(object? sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == PowerModes.Suspend) Dispatcher.Invoke(Lock);
+    }
+
+    // ── Vault ──────────────────────────────────────────────────────────────
+
+    private void Opened(Vault v)
+    {
+        _vault = v;
+        LockView.Visibility = Visibility.Collapsed;
+        VaultView.Visibility = SearchHost.Visibility = TitleActions.Visibility = Visibility.Visible;
+        ClearDetail();
+        Analyze();
+        Search.Focus();
+    }
+
+    private void Analyze()
+    {
+        if (_vault is null) return;
+        _health = Health.Analyze(_vault);
+        int sel = Math.Max(0, Filter.SelectedIndex);
+        Filter.ItemsSource = new[]
+        {
+            Loc.T($"All ({_vault.Entries.Count})", $"Tümü ({_vault.Entries.Count})"),
+            Loc.T($"Weak ({_health.Count(Issue.Weak)})", $"Zayıf ({_health.Count(Issue.Weak)})"),
+            Loc.T($"Reused ({_health.Count(Issue.Reused)})", $"Tekrar kullanılan ({_health.Count(Issue.Reused)})"),
+            Loc.T($"Older than a year ({_health.Count(Issue.Old)})", $"1 yıldan eski ({_health.Count(Issue.Old)})"),
+        };
+        Filter.SelectedIndex = sel;
+        Refresh(_current);
+    }
+
+    private void OnFilter(object sender, SelectionChangedEventArgs e) => Refresh(_current);
+
+    private void Refresh(Entry? select = null)
+    {
+        if (_vault is null) return;
+        string q = Search.Text.Trim();
+        Issue want = Filter.SelectedIndex switch { 1 => Issue.Weak, 2 => Issue.Reused, 3 => Issue.Old, _ => Issue.None };
+        var rows = _vault.Entries
+            .Where(e => q.Length == 0 || e.Title.Contains(q, StringComparison.CurrentCultureIgnoreCase)
+                     || e.Url.Contains(q, StringComparison.OrdinalIgnoreCase) || e.Username.Contains(q, StringComparison.CurrentCultureIgnoreCase))
+            .Where(e => want == Issue.None || _health?.Of(e).HasFlag(want) == true)
+            .OrderByDescending(e => e.Favorite).ThenBy(e => e.Title, StringComparer.CurrentCultureIgnoreCase)
+            .Select(e => new Row(e, _health?.Of(e) ?? Issue.None)).ToList();
+        List.ItemsSource = rows;
+        SearchHint.Visibility = Search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        EmptyText.Text = _vault.Entries.Count == 0
+            ? Loc.T("No logins yet.\nAdd one, or import from Chrome.", "Henüz kayıt yok.\nYeni ekle ya da Chrome'dan aktar.")
+            : want != Issue.None && q.Length == 0 ? Loc.T("All good.", "Sorun yok.") : Loc.T("Nothing matches.", "Eşleşen kayıt yok.");
+        EmptyText.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (select is not null) List.SelectedItem = rows.FirstOrDefault(r => r.Entry == select);
+    }
+
+    private void OnSearch(object sender, TextChangedEventArgs e) => Refresh(_current);
+
+    private void OnSearchKey(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Down && List.Items.Count > 0) { List.SelectedIndex = 0; (List.ItemContainerGenerator.ContainerFromIndex(0) as UIElement)?.Focus(); e.Handled = true; }
+        else if (e.Key == Key.Enter && List.Items.Count > 0) { List.SelectedIndex = 0; CopyPassword(((Row)List.Items[0]).Entry); e.Handled = true; }
+        else if (e.Key == Key.Escape) { if (Search.Text.Length > 0) Search.Clear(); else WindowState = WindowState.Minimized; }
+    }
+
+    private void OnListKey(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && List.SelectedItem is Row r) { CopyPassword(r.Entry); e.Handled = true; }
+    }
+
+    /// <summary>Narrow windows: the title-bar buttons keep their icons and tooltips, the words go.</summary>
+    private void OnSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        var v = ActualWidth < 1060 ? Visibility.Collapsed : Visibility.Visible;
+        foreach (var (label, button) in new[] { (ImportLabel, ImportButton), (SecurityLabel, SecurityButton), (BackupLabel, BackupButton), (LockLabel, LockButton) })
+        {
+            label.Visibility = v;
+            ToolTipService.SetToolTip(button, v == Visibility.Collapsed ? label.Text : null);
+            System.Windows.Automation.AutomationProperties.SetName(button, label.Text);
+        }
+    }
+
+    private void OnListRightDown(object sender, MouseButtonEventArgs e)
+    {
+        // Right-click selects the row under the cursor first, like Explorer.
+        if (e.OriginalSource is DependencyObject d && ItemsControl.ContainerFromElement(List, d) is ListBoxItem item) item.IsSelected = true;
+    }
+
+    private void OnListMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        if (List.SelectedItem is not Row r) { e.Handled = true; return; }
+        MenuFav.Header = r.Entry.Favorite ? Loc.T("Remove from favourites", "Sık kullanılandan çıkar") : Loc.T("Add to favourites", "Sık kullanılana ekle");
+        MenuOpen.IsEnabled = OriginMatch.Host(r.Entry.Url) is not null;
+    }
+
+    private void OnMenuCopyUser(object sender, RoutedEventArgs e)
+    {
+        if (List.SelectedItem is Row r && r.Entry.Username.Length > 0) CopiedToast(SecureClipboard.CopySecret(r.Entry.Username), Loc.T("Username copied", "Kullanıcı adı kopyalandı"));
+    }
+
+    private void OnMenuCopyPwd(object sender, RoutedEventArgs e) { if (List.SelectedItem is Row r) CopyPassword(r.Entry); }
+
+    private void OnMenuOpenSite(object sender, RoutedEventArgs e)
+    {
+        if (List.SelectedItem is Row r && OriginMatch.Host(r.Entry.Url) is not null)
+            SystemChecks.Open(r.Entry.Url.Contains("://") ? r.Entry.Url : "https://" + r.Entry.Url);
+    }
+
+    private void OnMenuFav(object sender, RoutedEventArgs e)
+    {
+        if (_vault is null || List.SelectedItem is not Row r) return;
+        r.Entry.Favorite = !r.Entry.Favorite;
+        _vault.Save();
+        Refresh(r.Entry);
+        if (_current == r.Entry) FFav.IsChecked = r.Entry.Favorite;
+    }
+
+    private void OnMenuDelete(object sender, RoutedEventArgs e)
+    {
+        if (List.SelectedItem is Row r) { Edit(r.Entry, isNew: false); OnDelete(sender, e); }
+    }
+
+    private void OnFindCmd(object sender, ExecutedRoutedEventArgs e) { if (_vault is not null) { Search.Focus(); Search.SelectAll(); } }
+
+    private void OnSelect(object sender, SelectionChangedEventArgs e)
+    {
+        if (List.SelectedItem is Row r) Edit(r.Entry, isNew: false);
+    }
+
+    private void OnNew(object sender, RoutedEventArgs e)
+    {
+        if (_vault is null) return;
+        List.SelectedItem = null;
+        Edit(new Entry(), isNew: true);
+        SetPassword(PasswordGenerator.Generate());
+        FTitle.Focus();
+    }
+
+    private void Edit(Entry e, bool isNew)
+    {
+        _current = e;
+        _isNew = isNew;
+        DetailHeading.Text = isNew ? Loc.T("New login", "Yeni kayıt") : e.Title;
+        FTitle.Text = e.Title;
+        FUrl.Text = e.Url;
+        FUser.Text = e.Username;
+        FFav.IsChecked = e.Favorite;
+        FCritical.IsChecked = e.Critical;
+        FCritical.IsEnabled = _helloSupported;
+        CriticalHint.Text = _helloSupported
+            ? Loc.T("For key accounts like email and bank.", "E-posta, banka gibi önemli hesaplar için.")
+            : Loc.T("Set up Windows Hello first.", "Önce Windows Hello'yu kur.");
+        // The password stays sealed until it is shown or copied.
+        SetPassword("");
+        _pwdDirty = false;
+        FNotes.Text = isNew || _vault is null ? "" : _vault.RevealNotes(e);
+        PwdMeta.Text = isNew ? "" : Loc.T($"Last changed {e.PasswordChanged.LocalDateTime:d}", $"Son değişiklik {e.PasswordChanged.LocalDateTime:d}");
+        var issue = isNew ? Issue.None : _health?.Of(e) ?? Issue.None;
+        IssueText.Text = IssueSentence(issue);
+        IssueRow.Visibility = issue == Issue.None ? Visibility.Collapsed : Visibility.Visible;
+        ShowPlain(false);
+        DeleteButton.Visibility = isNew ? Visibility.Collapsed : Visibility.Visible;
+        ShowPane(Detail);
+    }
+
+    private void ShowPane(UIElement? pane)
+    {
+        Detail.Visibility = pane == Detail ? Visibility.Visible : Visibility.Collapsed;
+        SecurityView.Visibility = pane == SecurityView ? Visibility.Visible : Visibility.Collapsed;
+        NoSelection.Visibility = pane is null ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ClearDetail()
+    {
+        FTitle.Clear(); FUrl.Clear(); FUser.Clear(); FNotes.Clear(); SetPassword(""); ShowPlain(false);
+        ShowPane(null);
+    }
+
+    private void OnSave(object sender, RoutedEventArgs e)
+    {
+        if (_vault is null || _current is null) return;
+        if (FTitle.Text.Trim().Length == 0 && FUrl.Text.Trim().Length == 0)
+        {
+            ShowToast(Loc.T("Add a name or website.", "Ad ya da site yaz."), problem: true);
+            FTitle.Focus();
+            return;
+        }
+        var entry = _current;
+        entry.Title = FTitle.Text.Trim().Length > 0 ? FTitle.Text.Trim() : OriginMatch.Host(FUrl.Text) ?? FUrl.Text.Trim();
+        entry.Url = FUrl.Text.Trim();
+        entry.Username = FUser.Text.Trim();
+        entry.Favorite = FFav.IsChecked == true;
+        entry.Critical = FCritical.IsChecked == true && _helloSupported;
+        string? pwd = _pwdDirty ? CurrentPasswordText() : null;
+        if (_isNew) _vault.Add(entry, pwd ?? "", FNotes.Text);
+        else _vault.Update(entry, pwd, FNotes.Text);
+        try { _vault.Save(); }
+        catch (Exception ex) { ShowToast(Loc.T("Couldn't save: ", "Kaydedilemedi: ") + ex.Message, 5, problem: true); return; }
+        _isNew = false;
+        Analyze();
+        Edit(entry, isNew: false);
+        ShowToast(Loc.T("Saved", "Kaydedildi"));
+    }
+
+    private void OnDelete(object sender, RoutedEventArgs e)
+    {
+        if (_vault is null || _current is null || _isNew) return;
+        var answer = Dialog.Show(this,
+            Loc.T($"Delete {_current.Title}?\n\nThis can't be undone.", $"{_current.Title} silinsin mi?\n\nGeri alınamaz."),
+            "Sesame", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+        if (answer != MessageBoxResult.Yes) return;
+        _vault.Remove(_current);
+        _vault.Save();
+        _current = null;
+        ClearDetail();
+        Analyze();
+        ShowToast(Loc.T("Deleted", "Silindi"));
+    }
+
+    private static string IssueSentence(Issue i)
+    {
+        var parts = new List<string>();
+        if (i.HasFlag(Issue.Weak)) parts.Add(Loc.T("Weak", "Zayıf"));
+        if (i.HasFlag(Issue.Reused)) parts.Add(Loc.T("Used elsewhere too", "Başka yerde de kullanılıyor"));
+        if (i.HasFlag(Issue.Old)) parts.Add(Loc.T("Over a year old", "1 yıldan eski"));
+        return parts.Count == 0 ? "" : string.Join(" · ", parts) + Loc.T(" — worth changing", " — değiştirmek iyi olur");
+    }
+
+    // ── Password field ─────────────────────────────────────────────────────
+
+    private string CurrentPasswordText() => FPwdPlain.Visibility == Visibility.Visible ? FPwdPlain.Text : FPwd.Password;
+
+    private void SetPassword(string value)
+    {
+        _syncingPwd = true;
+        FPwd.Password = value;
+        FPwdPlain.Text = value;
+        _syncingPwd = false;
+        _pwdDirty = value.Length > 0;
+    }
+
+    /// <summary>Critical entries need Windows Hello before their password is opened.</summary>
+    private async Task<bool> MayRevealAsync(Entry e) =>
+        !e.Critical || await Hello.ConfirmAsync(Hwnd, Loc.T($"Sesame: open the password for {e.Title}", $"Sesame: {e.Title} parolasını aç"));
+
+    private void OnPwdChanged(object sender, RoutedEventArgs e)
+    {
+        if (_syncingPwd) return;
+        _syncingPwd = true; FPwdPlain.Text = FPwd.Password; _syncingPwd = false;
+        _pwdDirty = true;
+    }
+
+    private void OnPwdPlainChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_syncingPwd) return;
+        _syncingPwd = true; FPwd.Password = FPwdPlain.Text; _syncingPwd = false;
+        _pwdDirty = true;
+    }
+
+    private async void OnShowPwd(object sender, RoutedEventArgs e)
+    {
+        bool show = FPwdPlain.Visibility != Visibility.Visible;
+        if (show && !_pwdDirty && !_isNew && _vault is not null && _current is { } entry)
+        {
+            if (!await MayRevealAsync(entry) || _vault is null || _current != entry) return;
+            SetPassword(_vault.RevealPassword(entry));
+            _pwdDirty = false;
+        }
+        ShowPlain(show);
+    }
+
+    private void ShowPlain(bool show)
+    {
+        FPwdPlain.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        FPwd.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+        ShowIcon.Text = show ? "" : "";
+    }
+
+    private void OnGenerate(object sender, RoutedEventArgs e)
+    {
+        SetPassword(PasswordGenerator.Generate());
+        ShowPlain(true);
+        ShowToast(Loc.T("New password — press Save", "Yeni parola — Kaydet'e bas"));
+    }
+
+    private void OnCopyPwd(object sender, RoutedEventArgs e)
+    {
+        if (_current is null) return;
+        if (_pwdDirty || _isNew) CopiedToast(SecureClipboard.CopySecret(CurrentPasswordText()), Loc.T("Copied — clears in 20 s", "Kopyalandı — 20 sn sonra silinir"));
+        else CopyPassword(_current);
+    }
+
+    private async void CopyPassword(Entry e)
+    {
+        if (_vault is null || !await MayRevealAsync(e) || _vault is null) return;
+        CopiedToast(SecureClipboard.CopySecret(_vault.RevealPassword(e)), Loc.T("Copied — clears in 20 s", "Kopyalandı — 20 sn sonra silinir"));
+    }
+
+    private void OnCopyUser(object sender, RoutedEventArgs e)
+    {
+        if (FUser.Text.Length == 0) return;
+        CopiedToast(SecureClipboard.CopySecret(FUser.Text), Loc.T("Username copied", "Kullanıcı adı kopyalandı"));
+    }
+
+    // ── Import ─────────────────────────────────────────────────────────────
+
+    private void OnImport(object sender, RoutedEventArgs e)
+    {
+        if (_vault is null) return;
+        var intro = Dialog.Show(this, Loc.T(
+            "Import passwords\n\nIn Chrome: chrome://password-manager/settings → Export passwords. Then pick that file.",
+            "Parolaları içe aktar\n\nChrome'da: chrome://password-manager/settings → Şifreleri dışa aktar. Sonra o dosyayı seç."),
+            "Sesame", MessageBoxButton.OKCancel, MessageBoxImage.Information, MessageBoxResult.OK);
+        if (intro != MessageBoxResult.OK) return;
+
+        var dlg = new OpenFileDialog { Filter = "CSV (*.csv)|*.csv", Title = Loc.T("Pick the exported file", "Dışa aktarılan dosyayı seç") };
+        if (dlg.ShowDialog(this) != true) return;
+        try
+        {
+            var logins = CsvImport.Parse(File.ReadAllText(dlg.FileName));
+            var (added, skipped) = CsvImport.AddTo(_vault, logins);
+            _vault.Save();
+            Analyze();
+            string done = Loc.T($"{added} logins imported", $"{added} kayıt aktarıldı") + (skipped > 0 ? Loc.T($" ({skipped} already here)", $" ({skipped} zaten vardı)") : "");
+            var shred = Dialog.Show(this, done + "\n\n" + Loc.T(
+                "The exported file holds your passwords unencrypted. Delete it now?\nAlso clear the passwords saved in Chrome.",
+                "Dışa aktarılan dosyada parolalar şifresiz duruyor. Şimdi silinsin mi?\nChrome'daki kayıtlı parolaları da temizle."),
+                "Sesame", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.Yes);
+            if (shred == MessageBoxResult.Yes)
+            {
+                CsvImport.ShredFile(dlg.FileName);
+                ShowToast(Loc.T("File deleted", "Dosya silindi"));
+            }
+        }
+        catch (Exception ex) { ShowToast(Loc.T("Import failed: ", "Aktarılamadı: ") + ex.Message, 6, problem: true); }
+    }
+
+    // ── Security panel ─────────────────────────────────────────────────────
+
+    private void OnSecurity(object sender, RoutedEventArgs e)
+    {
+        List.SelectedItem = null;
+        _current = null;
+        FillSecurity();
+        ShowPane(SecurityView);
+    }
+
+    private void FillSecurity()
+    {
+        SecHelloText.Text = !_helloSupported
+            ? Loc.T("Not set up. Settings → Accounts → Sign-in options.", "Kurulu değil. Ayarlar → Hesaplar → Oturum açma seçenekleri.")
+            : HelloEnabled
+                ? Loc.T("On. Open with face, fingerprint or PIN.", "Açık. Yüz, parmak izi ya da PIN ile açılır.")
+                : Loc.T("Open with face, fingerprint or PIN — no typing.", "Yüz, parmak izi ya da PIN ile aç — yazmadan.");
+        HelloToggle.Content = HelloEnabled ? Loc.T("Turn off", "Kapat") : Loc.T("Turn on", "Aç");
+        HelloToggle.IsEnabled = _helloSupported;
+
+        bool paired = _settings.TrustedOrigins.Contains(Pipe.ExtensionOrigin);
+        SecExtText.Text = paired ? Loc.T("Connected.", "Bağlı.") : Loc.T(
+            "To add: chrome://extensions → Developer mode → Load unpacked → pick the folder.",
+            "Eklemek için: chrome://extensions → Geliştirici modu → Paketlenmemiş öğe yükle → klasörü seç.");
+        ExtUnpair.IsEnabled = paired;
+
+        bool admin = SystemChecks.DailyAccountIsAdmin();
+        int sac = SystemChecks.SmartAppControl();
+        var checks = new List<CheckRow>
+        {
+            new(Loc.T("Windows Hello for Sesame", "Sesame için Windows Hello"),
+                HelloEnabled ? Loc.T("On", "Açık") : Loc.T("Off", "Kapalı"), HelloEnabled),
+            new(Loc.T("Sesame is blocked from the internet", "Sesame'in internete çıkışı engelli"),
+                Loc.T("Nothing can leave, even by mistake.", "Hiçbir veri dışarı çıkamaz."),
+                SystemChecks.FirewallRuleExists(), Loc.T("Add rule", "Kuralı ekle"), () =>
+                {
+                    if (SystemChecks.AddFirewallRule()) ShowToast(Loc.T("Firewall rule added", "Güvenlik duvarı kuralı eklendi"));
+                    else ShowToast(Loc.T("Rule not added.", "Kural eklenmedi."), problem: true);
+                }),
+            new(Loc.T("Memory integrity", "Bellek bütünlüğü"),
+                Loc.T("Blocks bad drivers.", "Kötü sürücüleri engeller."),
+                SystemChecks.MemoryIntegrityOn(), Loc.T("Open", "Aç"), () => SystemChecks.Open("windowsdefender://coreisolation")),
+            new(Loc.T("Smart App Control", "Akıllı Uygulama Denetimi"),
+                sac == 1 ? Loc.T("On", "Açık") : sac == 2 ? Loc.T("Windows is evaluating.", "Windows değerlendiriyor.")
+                         : Loc.T("Blocks untrusted apps.", "Güvenilmeyen uygulamaları engeller."),
+                sac == 1, Loc.T("Open", "Aç"), () => SystemChecks.Open("windowsdefender://appbrowser")),
+            new(Loc.T("Standard everyday account", "Günlük hesap standart"),
+                admin ? Loc.T("You're an admin. A standard account stops most malware.", "Yönetici hesabındasın. Standart hesap çoğu zararlıyı durdurur.")
+                      : Loc.T("Good.", "İyi."),
+                !admin, Loc.T("Open", "Aç"), () => SystemChecks.Open("ms-settings:otherusers")),
+            new(Loc.T("Recent backup", "Güncel yedek"),
+                _settings.LastBackup is { } b ? Loc.T($"Last: {b.LocalDateTime:d}", $"Son: {b.LocalDateTime:d}") : Loc.T("None yet.", "Henüz yok."),
+                _settings.LastBackup is { } lb && DateTimeOffset.UtcNow - lb < TimeSpan.FromDays(30), Loc.T("Back up", "Yedekle"), () => OnBackup(this, new RoutedEventArgs())),
+        };
+        Checks.ItemsSource = checks;
+    }
+
+    private void OnCheckFix(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is CheckRow c) { c.Fix?.Invoke(); Dispatcher.BeginInvoke(FillSecurity, DispatcherPriority.Background); }
+    }
+
+    private async void OnHelloToggle(object sender, RoutedEventArgs e)
+    {
+        if (_vault is null) return;
+        HelloToggle.IsEnabled = false;
+        try
+        {
+            if (HelloEnabled) { await Hello.DisableAsync(Dir); ShowToast(Loc.T("Windows Hello turned off", "Windows Hello kapatıldı")); }
+            else if (await Hello.EnableAsync(_vault, Dir)) ShowToast(Loc.T("Windows Hello is on", "Windows Hello açıldı"));
+            else ShowToast(Loc.T("Hello not turned on.", "Hello açılmadı."), problem: true);
+        }
+        catch (Exception ex) { ShowToast(ex.Message, 5, problem: true); }
+        FillSecurity();
+    }
+
+    private void OnFamily(object sender, RoutedEventArgs e) => SystemChecks.Open("https://malthen.dev/projectdetail/kestrel");
+
+    private void OnExtFolder(object sender, RoutedEventArgs e)
+    {
+        try { ExtensionFiles.Extract(ExtensionDir); SystemChecks.Open(ExtensionDir); } catch (Exception ex) { ShowToast(ex.Message, 5, problem: true); }
+    }
+
+    private void OnExtUnpair(object sender, RoutedEventArgs e)
+    {
+        _settings.TrustedOrigins.Clear();
+        _settings.Save(Dir);
+        FillSecurity();
+        ShowToast(Loc.T("Extension disconnected", "Eklenti bağlantısı kaldırıldı"));
+    }
+
+    private async void OnChangePwd(object sender, RoutedEventArgs e)
+    {
+        if (_vault is null) return;
+        string cur = CurPwd.Password, n1 = NewPwd1.Password, n2 = NewPwd2.Password;
+        if (n1 != n2) { ShowToast(Loc.T("Passwords don't match.", "Parolalar aynı değil."), problem: true); return; }
+        if (n1.Length < 12) { ShowToast(Loc.T("At least 12 characters.", "En az 12 karakter."), problem: true); return; }
+        ChangePwd.IsEnabled = false;
+        var vault = _vault;
+        try
+        {
+            await Task.Run(() =>
+            {
+                byte[] key = KeyFile.Read(KeyPath);
+                Vault.Open(VaultPath, cur, key).Dispose(); // proves the current password
+                vault.ChangeCredentials(n1, key);
+            });
+            CurPwd.Clear(); NewPwd1.Clear(); NewPwd2.Clear();
+            _settings.LastPasswordUnlock = DateTimeOffset.UtcNow;
+            _settings.Save(Dir);
+            ShowToast(Loc.T("Password changed", "Parola değişti"));
+        }
+        catch (WrongCredentialsException) { ShowToast(Loc.T("Current password is wrong.", "Şu anki parola yanlış."), problem: true); }
+        catch (Exception ex) { ShowToast(ex.Message, 5, problem: true); }
+        finally { ChangePwd.IsEnabled = true; }
+    }
+
+    // ── Backup ─────────────────────────────────────────────────────────────
+
+    private void OnBackup(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFolderDialog { Title = Loc.T("Choose a backup folder (USB is best)", "Yedek klasörü seç (USB en iyisi)") };
+        if (dlg.ShowDialog(this) != true) return;
+        try
+        {
+            string target = Path.Combine(dlg.FolderName, $"Sesame {DateTime.Now:yyyy-MM-dd}");
+            Directory.CreateDirectory(target);
+            File.Copy(VaultPath, Path.Combine(target, "vault.sesame"), overwrite: true);
+            File.Copy(KeyPath, Path.Combine(target, "vault.skey"), overwrite: true);
+            _settings.LastBackup = DateTimeOffset.UtcNow;
+            _settings.Save(Dir);
+            ShowToast(Loc.T("Backed up. Keep it safe.", "Yedeklendi. Güvenli yerde sakla."), 4);
+        }
+        catch (Exception ex) { ShowToast(Loc.T("Backup failed: ", "Yedeklenemedi: ") + ex.Message, 5, problem: true); }
+    }
+
+    // ── Browser bridge (IBridgeHost) ───────────────────────────────────────
+
+    Vault? IBridgeHost.Vault => _vault;
+
+    public void ShowWindow() => BringToFront();
+
+    public void BringToFront()
+    {
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Show();
+        Activate();
+        Topmost = true; Topmost = false; // Windows only lets the foreground app take focus; this nudges it
+        if (_vault is null) Master.Focus(); else { Search.Focus(); Search.SelectAll(); }
+    }
+
+    public Task<bool> ConfirmCriticalAsync(Entry e) =>
+        Hello.ConfirmAsync(Hwnd, Loc.T($"Sesame: fill {e.Title} in Chrome", $"Sesame: {e.Title} Chrome'da doldurulsun"));
+
+    public Task<bool> ConfirmSaveAsync(string host, string username, bool update)
+    {
+        BringToFront();
+        string who = username.Length > 0 ? $" ({username})" : "";
+        bool yes = Dialog.Show(this,
+            update ? Loc.T($"Update password for {host}{who}?", $"{host}{who} parolası güncellensin mi?")
+                   : Loc.T($"Save login for {host}{who}?", $"{host}{who} kaydedilsin mi?"),
+            "Sesame", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.Yes) == MessageBoxResult.Yes;
+        return Task.FromResult(yes);
+    }
+
+    public void VaultChanged() { Analyze(); ShowToast(Loc.T("Saved from Chrome", "Chrome'dan kaydedildi")); }
+
+    /// <summary>First contact from the extension: the user confirms once.</summary>
+    private Task<bool> TrustOriginAsync(string origin) => Dispatcher.InvokeAsync(() =>
+    {
+        if (_settings.TrustedOrigins.Contains(origin)) return true;
+        BringToFront();
+        bool yes = Dialog.Show(this, Loc.T(
+            "Connect the Chrome extension?\n\nOnly say yes if you just added it.",
+            "Chrome eklentisi bağlansın mı?\n\nYalnızca az önce sen eklediysen evet de."),
+            "Sesame", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+        if (yes) { _settings.TrustedOrigins.Add(origin); _settings.Save(Dir); }
+        return yes;
+    }).Task;
+
+    // ── Helpers ────────────────────────────────────────────────────────────
+
+    private void CopiedToast(bool ok, string done)
+    {
+        if (ok) ShowToast(done);
+        else ShowToast(Loc.T("Clipboard busy. Try again.", "Pano meşgul. Tekrar dene."), 3, problem: true);
+    }
+
+    private void ShowToast(string text, double seconds = 2.5, bool problem = false)
+    {
+        ToastText.Text = text;
+        ToastIcon.Text = problem ? "" : "";
+        ToastIcon.SetResourceReference(TextBlock.ForegroundProperty, problem ? "Caution" : "Accent");
+        Toast.Visibility = Visibility.Visible;
+        _toastTimer.Stop();
+        _toastTimer.Interval = TimeSpan.FromSeconds(seconds);
+        _toastTimer.Start();
+    }
+
+    private static TimeSpan Idle()
+    {
+        var info = new LASTINPUTINFO { cbSize = (uint)Marshal.SizeOf<LASTINPUTINFO>() };
+        return GetLastInputInfo(ref info) ? TimeSpan.FromMilliseconds(unchecked((uint)Environment.TickCount - info.dwTime)) : TimeSpan.Zero;
+    }
+
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == WmHotKey && wParam.ToInt32() == HotKeyId) { BringToFront(); handled = true; }
+        return IntPtr.Zero;
+    }
+
+    private const int WmHotKey = 0x0312, HotKeyId = 0xB570;
+    private const uint ModAlt = 0x1, ModControl = 0x2, ModNoRepeat = 0x4000;
+    private const uint WdaExcludeFromCapture = 0x11;
+    [DllImport("user32.dll")] private static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint affinity);
+    [DllImport("user32.dll")] private static extern bool GetLastInputInfo(ref LASTINPUTINFO info);
+    [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint modifiers, uint vk);
+    [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+    [StructLayout(LayoutKind.Sequential)] private struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
+
+    private sealed class Row(Entry e, Issue issue)
+    {
+        public Entry Entry { get; } = e;
+        public string Title => Entry.Title;
+        public string Subtitle => Entry.Username.Length > 0 ? Entry.Username : Entry.Url;
+        public string Initial => Entry.Title.Length > 0 ? char.ToUpper(Entry.Title[0]).ToString() : "•";
+        public Visibility FavoriteVisibility => Entry.Favorite ? Visibility.Visible : Visibility.Collapsed;
+        public Visibility IssueVisibility => issue == Issue.None ? Visibility.Collapsed : Visibility.Visible;
+        public string IssueText => IssueSentence(issue);
+    }
+
+    private sealed class CheckRow(string title, string detail, bool ok, string? fixLabel = null, Action? fix = null)
+    {
+        public string Title { get; } = title;
+        public string Detail { get; } = detail;
+        public string Glyph => ok ? "" : "";
+        public Brush Brush => (Brush)Application.Current.Resources[ok ? "Success" : "Caution"];
+        public string? FixLabel { get; } = fixLabel;
+        public Action? Fix { get; } = fix;
+        public Visibility FixVisibility => !ok && Fix is not null ? Visibility.Visible : Visibility.Collapsed;
+    }
+}

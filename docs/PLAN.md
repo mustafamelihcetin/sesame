@@ -1,9 +1,9 @@
-# Bastion — plan
+# Sesame — plan
 
 Yerel, ağsız parola kasası. Malthen ailesi (Kestrel, Hangar, Lumen, Dusk) ile aynı yapı ve görünüm.
 Tek hedef: **sızma olmaması.** Diğer her karar buna göre verildi.
 
-> Ad önerisi: **Bastion** (kale burcu). Alternatif: Keep, Vault, Ward. Karar senin.
+> Ad önerisi: **Sesame** (kale burcu). Alternatif: Keep, Vault, Ward. Karar senin.
 
 ---
 
@@ -47,9 +47,9 @@ Hiçbir yazılım, ele geçirilmiş bir bilgisayarda %100 koruma sağlayamaz. Am
 | **1. Parola yazmamak** | Kasa Windows Hello (yüz ya da PIN, anahtar TPM'de) veya YubiKey ile açılır. Ana parola yalnızca haftada bir yazılır. Keylogger'ın yakalayacağı bir şey kalmaz. | Daha da rahat: yüze bakınca açılıyor |
 | **2. Kasa hiç tamamen açık durmaz** | Bellekte yalnızca sarılı (şifreli) anahtar durur. Her kayıt, ihtiyaç anında tek tek çözülür ve hemen silinir. Bir bellek dökümü en fazla o anki tek kaydı ele geçirir. | Fark edilmez |
 | **3. Hassas kayıtlarda onay** | "Kritik" işaretli kayıtlar (e-posta, banka, kasa ayarları) her kullanımda Windows Hello ister. Zararlı yazılım arka planda bu onayı veremez. | Yalnızca birkaç kayıtta, tek bakış |
-| **4. Parolanın kendisini değersizleştirmek** | **En güçlü katman.** Passkey destekleyen her sitede passkey kullanılır. Özel anahtar TPM'de ya da YubiKey'de durur ve dışarı çıkarılamaz, kopyalanamaz. Diğer sitelerde 2FA açılır. Böylece parola çalınsa bile tek başına işe yaramaz. Bastion'un Sağlık ekranı "passkey'e geçebilirsin" ve "2FA kapalı" uyarıları gösterir. | Passkey, paroladan daha hızlı |
+| **4. Parolanın kendisini değersizleştirmek** | **En güçlü katman.** Passkey destekleyen her sitede passkey kullanılır. Özel anahtar TPM'de ya da YubiKey'de durur ve dışarı çıkarılamaz, kopyalanamaz. Diğer sitelerde 2FA açılır. Böylece parola çalınsa bile tek başına işe yaramaz. Sesame'in Sağlık ekranı "passkey'e geçebilirsin" ve "2FA kapalı" uyarıları gösterir. | Passkey, paroladan daha hızlı |
 
-**Bilgisayarın kendisini sertleştirme** (tek seferlik kurulum, Bastion'un ilk açılış kontrol listesinde gösterilir; Kestrel'e de eklenebilir):
+**Bilgisayarın kendisini sertleştirme** (tek seferlik kurulum, Sesame'in ilk açılış kontrol listesinde gösterilir; Kestrel'e de eklenebilir):
 - Günlük işler yönetici olmayan bir hesapla yapılır. Bu tek başına zararlı yazılımların büyük kısmını etkisiz bırakır.
 - Windows Güvenlik'te Bellek Bütünlüğü (HVCI) ve Akıllı Uygulama Denetimi (Smart App Control) açılır.
 - Chrome'da yalnızca gerekli eklentiler kalır. Eklentiler en sık kullanılan bilgi çalma yollarından biri.
@@ -77,7 +77,7 @@ Kasa anahtarı ──HKDF(kayıt kimliği)──► Kayıt anahtarı ──AES-2
 - **Kurtarma:** Kurulumda yazdırılabilir bir kurtarma sayfası üretilir (anahtar dosyasının kopyası + 24 kelimelik kurtarma kodu). Kâğıtta saklanır.
 - **Kural:** Kripto algoritmalarını biz yazmıyoruz. Yalnızca yerleşik ve denetlenmiş kütüphaneler kullanılır. Hangi kütüphanenin hangi sürümünün kullanılacağı uygulama aşamasında güncel dokümantasyondan doğrulanır.
 
-Dosya: `%LOCALAPPDATA%\Bastion\vault.bastion` (ya da kullanıcının seçtiği konum: USB bellek dahil).
+Dosya: `%LOCALAPPDATA%\Sesame\vault.sesame` (ya da kullanıcının seçtiği konum: USB bellek dahil).
 
 ---
 
@@ -106,21 +106,21 @@ Dosya: `%LOCALAPPDATA%\Bastion\vault.bastion` (ya da kullanıcının seçtiği k
 
 Literatürdeki açıklar eklentinin kendisinden değil, **kötü tasarlanmış** eklentilerden çıkıyor (Li 2014, Silver 2014, Oesch 2020). Eklenti, bu açıkları tek tek kapatacak şekilde tasarlandı:
 
-| Bilinen açık | Bastion eklentisindeki önlem |
+| Bilinen açık | Sesame eklentisindeki önlem |
 |---|---|
 | Sayfa açılınca kendiliğinden doldurma (görünmez form ile parola çalma) | **Doldurma yalnızca kullanıcı eylemiyle olur:** alandaki ikona tıklama ya da Ctrl+Shift+L. Gizli veya görünmez alanlar hiçbir zaman doldurulmaz. |
 | Yanlış siteye doldurma (oltalama, benzer alan adı) | Tam köken eşleşmesi: şema + alan adı (Public Suffix List ile). `garanti.com.tr` kaydı `garanti-giris.com` sitesinde **hiç önerilmez.** HTTP sayfalarda doldurma yok. |
 | Farklı kökenden iframe içine doldurma | Yalnızca üst çerçeve ya da aynı kökenden çerçeve doldurulur. |
 | Eklentinin kendi sunucusu veya senkronu | Eklentinin **ağ izni yok.** Masaüstü uygulamasıyla yalnızca Chrome Native Messaging üzerinden konuşur (yerel süreç, stdio). İnternete hiçbir şey gitmez. |
 | Eklentide sır saklanması | Eklenti hiçbir şey saklamaz. Her istekte yalnızca o sitenin tek kaydını alır, doldurur ve unutur. |
-| Başka bir uygulamanın kendini Bastion yerine koyması | İlk kullanımda eşleştirme yapılır: iki tarafta aynı 6 haneli kod gösterilir ve onaylanır, ardından oturum anahtarıyla şifreli iletişim kurulur. Masaüstü uygulaması yalnızca kendi eklenti kimliğini kabul eder. |
+| Başka bir uygulamanın kendini Sesame yerine koyması | İlk kullanımda eşleştirme yapılır: iki tarafta aynı 6 haneli kod gösterilir ve onaylanır, ardından oturum anahtarıyla şifreli iletişim kurulur. Masaüstü uygulaması yalnızca kendi eklenti kimliğini kabul eder. |
 | Geniş izinler | Minimum izin: `activeTab`, `nativeMessaging`, `scripting`. "Tüm siteleri oku" izni istenmez. |
 | Kritik kayıtlar | Katman 3 burada da geçerli: kritik kayıtlar doldurulmadan önce Windows Hello onayı istenir. |
 
 **Ek kolaylıklar:**
-- Yeni giriş ya da parola değişikliği algılanınca "Bastion'a kaydet" önerisi gösterilir. Kaydetme yine kullanıcı onayıyla olur.
+- Yeni giriş ya da parola değişikliği algılanınca "Sesame'e kaydet" önerisi gösterilir. Kaydetme yine kullanıcı onayıyla olur.
 - Kayıt formunda güçlü parola üretme.
-- Passkey: Chrome'un passkey isteği (WebAuthn) Windows Hello'ya bırakılır, Bastion yalnızca hangi sitede passkey olduğunu kaydeder.
+- Passkey: Chrome'un passkey isteği (WebAuthn) Windows Hello'ya bırakılır, Sesame yalnızca hangi sitede passkey olduğunu kaydeder.
 
 **Dağıtım:** Chrome Web Store'da "liste dışı" (unlisted) yayın; yalnızca bağlantıyı bilen kurabilir. Geliştirici modunda paketlenmemiş eklenti kullanılmaz, çünkü Chrome her açılışta uyarı verir ve bu yöntem güvenli değil. Native Messaging kaydı kurulumda HKCU kayıt defterine yazılır. Manifest V3; API ayrıntıları uygulama aşamasında güncel Chrome dokümantasyonundan doğrulanır.
 
@@ -135,7 +135,7 @@ Kestrel `docs/DESIGN.md` ve `Tokens.xaml` aynen temel alınır.
 - **Teknoloji:** net10.0-windows WPF, Fluent tema, Mica, başlık çubuğu yok (WindowChrome), Segoe UI Variable + Segoe Fluent Icons. EN/TR.
 - **Standartlar:** ISO 9241-110/112/125/171, WCAG 2.2 AA (metin kontrastı ≥ 4.5:1, dokunma hedefleri ≥ 32 px, görünür odak, tam klavye kullanımı).
 - **Tokenlar:** Kestrel ile aynı tip ölçeği (28/20/16/14/12), 4 px ızgara, 4/8 px köşe yarıçapı, 150–250 ms hareket.
-- **Vurgu rengi:** Malthen'de her uygulamanın kendi rengi var (Kestrel kehribar, Lumen şampanya-altın). Bastion için **çelik-turkuaz** öneriyorum: koyu temada `#4FB3A9`, açık temada `#1F6F68` (kontrastlar uygulamada ölçülecek). Mor kullanılmaz.
+- **Vurgu rengi:** Malthen'de her uygulamanın kendi rengi var (Kestrel kehribar, Lumen şampanya-altın). Sesame için **çelik-turkuaz** öneriyorum: koyu temada `#4FB3A9`, açık temada `#1F6F68` (kontrastlar uygulamada ölçülecek). Mor kullanılmaz.
 - **Ekranlar:**
   1. **Kilit ekranı:** ortada ikon, tek parola alanı, Windows Hello düğmesi. Sakin, korkutmayan bir ekran.
   2. **Kasa:** NavRail (Tümü, Sık kullanılanlar, Etiketler, Sağlık, Üretici, Ayarlar) + liste + ayrıntı paneli. Ekran genişliğine göre Kestrel'deki gibi 1280 / 800 eşikleri.
@@ -153,10 +153,10 @@ Koyu arduvaz zemin üzerinde bir squircle (Kestrel ile aynı tuval). Ortada üst
 ## 7. Proje yapısı
 
 ```
-Bastion/
-  src/Bastion/          WPF arayüzü
-  src/Bastion.Core/     kasa formatı, kripto, içe aktarma (arayüzden bağımsız)
-  tests/Bastion.Tests/  kripto test vektörleri, bozuk dosya, yanlış parola, tur testleri
+Sesame/
+  src/Sesame/          WPF arayüzü
+  src/Sesame.Core/     kasa formatı, kripto, içe aktarma (arayüzden bağımsız)
+  tests/Sesame.Tests/  kripto test vektörleri, bozuk dosya, yanlış parola, tur testleri
   docs/DESIGN.md, docs/SECURITY.md (tehdit modeli + dosya formatı)
   installer/, tools/build-setup.ps1, tools/make-icon.ps1
 ```

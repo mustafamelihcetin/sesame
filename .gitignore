@@ -3,5 +3,5 @@ obj/
 artifacts/
 *.user
 .vs/
-*.bastion
-*.bkey
+*.sesame
+*.skey

@@ -1,9 +1,0 @@
-<Solution>
-  <Folder Name="/src/">
-    <Project Path="src/Bastion.Core/Bastion.Core.csproj" />
-    <Project Path="src/Bastion/Bastion.csproj" />
-  </Folder>
-  <Folder Name="/tests/">
-    <Project Path="tests/Bastion.Tests/Bastion.Tests.csproj" />
-  </Folder>
-</Solution>
