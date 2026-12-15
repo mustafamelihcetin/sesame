@@ -167,6 +167,21 @@ public partial class MainWindow : Window, IBridgeHost
         BigCopyUserLabel.Text = Loc.T("Copy username", "Kullanıcı adını kopyala");
         OpenSiteLabel.Text = Loc.T("Open website", "Siteyi aç");
         EditLabel.Text = Loc.T("Edit", "Düzenle");
+        NoSelectionTitle.Text = Loc.T("Pick a login", "Bir kayıt seç");
+        NoSelectionText.Text = Loc.T("Or add a new one. Everything stays on this PC.", "Ya da yeni bir tane ekle. Hepsi bu bilgisayarda kalır.");
+        ShortcutBadges.Children.Clear();
+        foreach (var (keys, en, tr) in new[] { ("Ctrl+F", "Search", "Ara"), ("Ctrl+N", "New login", "Yeni kayıt"), ("Ctrl+Alt+P", "Open from anywhere", "Her yerden aç") })
+        {
+            var row = new DockPanel { Margin = new Thickness(0, 0, 0, 8), Width = 240 };
+            var badge = new Border { Style = (Style)FindResource("Badge"), MinWidth = 92, Padding = new Thickness(8, 3, 8, 3) };
+            badge.Child = new TextBlock { Text = keys, FontSize = 12, FontFamily = new FontFamily("Cascadia Mono, Consolas"), HorizontalAlignment = HorizontalAlignment.Center };
+            DockPanel.SetDock(badge, Dock.Left);
+            row.Children.Add(badge);
+            var t = new TextBlock { Text = Loc.T(en, tr), FontSize = 13, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            t.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+            row.Children.Add(t);
+            ShortcutBadges.Children.Add(row);
+        }
         ProtectedText.Text = Loc.T("Protected with Windows Hello", "Windows Hello ile korumalı");
         System.Windows.Automation.AutomationProperties.SetName(ToastClose, Loc.T("Close message", "Mesajı kapat"));
         MenuCopyPwd.Header = Loc.T("Copy password", "Parolayı kopyala");
@@ -183,8 +198,6 @@ public partial class MainWindow : Window, IBridgeHost
         HealthEmptyText.Text = Loc.T("All passwords look good.", "Bütün parolalar iyi görünüyor.");
         VaultHeader.Text = Loc.T("Vault", "Kasa");
         RailLabel.Text = Loc.T("Password health", "Parola sağlığı");
-        NoSelectionText.Text = Loc.T("Pick a login, or add a new one.\nCtrl+Alt+P opens Sesame anywhere.",
-                                     "Bir kayıt seç ya da yeni ekle.\nCtrl+Alt+P her yerden açar.");
 
         SecHeading.Text = Loc.T("Security", "Güvenlik");
         SecIntro.Text = Loc.T("Sesame never goes online. These settings keep your passwords safe.",
@@ -241,6 +254,9 @@ public partial class MainWindow : Window, IBridgeHost
         UnlockButton.IsEnabled = HelloButton.IsEnabled = true;
         LockView.Visibility = Visibility.Visible;
         VaultView.Visibility = SearchHost.Visibility = TitleActions.Visibility = Visibility.Collapsed;
+        Motion.Reset(LockCard, LockGlow);
+        Motion.FadeUp(LockCard, 60, 18, 480);
+        Motion.Breathe(LockGlow);
         Master.Focus();
     }
 
@@ -299,7 +315,7 @@ public partial class MainWindow : Window, IBridgeHost
             Opened(v);
             if (first) ShowToast(Loc.T("Vault ready. Back it up to a USB stick.", "Kasa hazır. Bir USB belleğe yedekle."), 5);
         }
-        catch (WrongCredentialsException) { Fail(Loc.T("That password isn't right.", "Parola doğru değil.")); Master.SelectAll(); }
+        catch (WrongCredentialsException) { Fail(Loc.T("That password isn't right. Try again.", "Parola doğru değil. Tekrar dene.")); Master.SelectAll(); Motion.Shake(LockCard); }
         catch (FileNotFoundException) { Fail(Loc.T("Key file missing. Copy vault.skey from your backup to ", "Anahtar dosyası yok. Yedekteki vault.skey'i şuraya kopyala: ") + Dir); }
         catch (Exception ex) { Fail(ex.Message); }
         finally { NotBusy(); }
@@ -370,7 +386,17 @@ public partial class MainWindow : Window, IBridgeHost
     private void Opened(Vault v)
     {
         _vault = v;
-        LockView.Visibility = Visibility.Collapsed;
+        // "Open sesame": the lock card opens up, then the vault arrives piece by piece.
+        Motion.Open(LockCard, LockGlow, () =>
+        {
+            LockView.Visibility = Visibility.Collapsed;
+            Motion.Reset(LockCard, LockGlow);
+            Motion.SlideIn(Rail, 0);
+            Motion.FadeUp(VaultHead, 80);
+            Motion.FadeUp(ListCard, 160, 16);
+            Motion.FadeUp(DetailCard, 240, 16);
+        });
+        if (!Motion.On) LockView.Visibility = Visibility.Collapsed;
         VaultView.Visibility = SearchHost.Visibility = TitleActions.Visibility = Visibility.Visible;
         ClearDetail();
         _page = "vault"; _favOnly = false;
@@ -387,7 +413,14 @@ public partial class MainWindow : Window, IBridgeHost
         int score = total == 0 ? 100 : (int)Math.Round(100.0 * (total - bad) / total);
 
         BuildNav(bad);
-        MiniRing.Value = score; MiniRing.Target = score; MiniRing.Gentle = true;
+        MiniRing.Gentle = true;
+        Motion.CountUp(MiniRing, score);
+        Greeting.Text = DateTime.Now.Hour switch
+        {
+            < 5 => Loc.T("Good night", "İyi geceler"), < 12 => Loc.T("Good morning", "Günaydın"),
+            < 18 => Loc.T("Good afternoon", "İyi günler"), < 22 => Loc.T("Good evening", "İyi akşamlar"), _ => Loc.T("Good night", "İyi geceler"),
+        };
+        FillPills();
         RailVerdict.Text = bad == 0 ? Loc.T("All good", "Her şey yolunda") : Loc.T($"{bad} to improve", $"{bad} iyileştirme");
         BackupLabel.Text = Loc.T("Back up", "Yedekle");
         BackupWhen.Text = _settings.LastBackup is { } lb ? Loc.T($"Last: {lb.LocalDateTime:d}", $"Son: {lb.LocalDateTime:d}") : Loc.T("Not backed up yet", "Henüz yedek yok");
@@ -420,6 +453,29 @@ public partial class MainWindow : Window, IBridgeHost
             : ("\uE721", Loc.T("Nothing matches.", "Eşleşen kayıt yok."));
         EmptyState.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (select is not null) List.SelectedItem = rows.FirstOrDefault(r => r.Entry == select);
+    }
+
+    private void FillPills()
+    {
+        StatusPills.Children.Clear();
+        foreach (var (glyph, text) in new[]
+        {
+            ("\uE8CD", Loc.T("Offline", "Çevrimdışı")),
+            ("\uE72E", "AES-256"),
+            ("\uE823", Loc.T($"Locks after {(int)IdleLock.TotalMinutes} min idle", $"{(int)IdleLock.TotalMinutes} dk boşta kalınca kilitlenir")),
+        })
+        {
+            var pill = new Border { CornerRadius = new CornerRadius(11), Padding = new Thickness(9, 3, 11, 3), Margin = new Thickness(0, 0, 6, 0) };
+            pill.SetResourceReference(Border.BackgroundProperty, "AccentSoft");
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            var i = new TextBlock { Text = glyph, FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
+            i.SetResourceReference(TextBlock.FontFamilyProperty, "IconFont");
+            i.SetResourceReference(TextBlock.ForegroundProperty, "Accent");
+            row.Children.Add(i);
+            row.Children.Add(new TextBlock { Text = text, FontSize = 12, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
+            pill.Child = row;
+            StatusPills.Children.Add(pill);
+        }
     }
 
     // ── Navigation ─────────────────────────────────────────────────────────
@@ -470,7 +526,8 @@ public partial class MainWindow : Window, IBridgeHost
         SecurityView.Visibility = key == "security" ? Visibility.Visible : Visibility.Collapsed;
         if (vault && _favOnly != (key == "fav")) { _favOnly = key == "fav"; Refresh(_current); }
         if (key == "security") FillSecurity();
-        if (key == "gen" && GenOutput.Text.Length == 0) NewGenerated();
+        Motion.FadeUp(key switch { "health" => HealthPage, "gen" => GenPage, "security" => SecurityView, _ => VaultPage }, 0, 8, 260);
+        if (key == "gen" && _generated.Length == 0) NewGenerated();
         if (Nav.SelectedItem is not NavRow { } sel || sel.Key != key)
             Nav.SelectedItem = (Nav.ItemsSource as IEnumerable<NavRow>)?.FirstOrDefault(i => i.Key == key);
     }
@@ -482,7 +539,7 @@ public partial class MainWindow : Window, IBridgeHost
     private void FillHealth(int score)
     {
         if (_vault is null || _health is null) return;
-        BigRing.Value = score; BigRing.Target = score;
+        Motion.CountUp(BigRing, score, 1100);
         int weak = _health.Count(Issue.Weak), reused = _health.Count(Issue.Reused), old = _health.Count(Issue.Old);
         HealthStats.Set(
         [
@@ -523,11 +580,15 @@ public partial class MainWindow : Window, IBridgeHost
 
     // ── Generator page ─────────────────────────────────────────────────────
 
+    private string _generated = "";
+
     private void NewGenerated()
     {
         int len = (int)GenLength.Value;
         bool sym = GenSymbols.IsChecked == true;
-        GenOutput.Text = PasswordGenerator.Generate(len, sym);
+        _generated = PasswordGenerator.Generate(len, sym);
+        Colorize(GenOutput, _generated);
+        Motion.FadeUp(GenOutput, 0, 6, 220);
         GenLengthValue.Text = len.ToString();
         double bits = len * Math.Log2(sym ? 79 : 56);
         GenStrength.Text = bits >= 128 ? Loc.T("Very strong", "Çok güçlü") : bits >= 90 ? Loc.T("Strong", "Güçlü") : Loc.T("Good", "İyi");
@@ -540,7 +601,7 @@ public partial class MainWindow : Window, IBridgeHost
     private void OnGenOptions(object sender, RoutedEventArgs e) { if (IsLoaded) NewGenerated(); }
     private void OnGenNew(object sender, RoutedEventArgs e) => NewGenerated();
     private void OnGenCopy(object sender, RoutedEventArgs e) =>
-        CopiedToast(SecureClipboard.CopySecret(GenOutput.Text), Loc.T("Copied — clears in 20 s", "Kopyalandı — 20 sn sonra silinir"));
+        CopiedToast(SecureClipboard.CopySecret(_generated), Loc.T("Copied — clears in 20 s", "Kopyalandı — 20 sn sonra silinir"));
 
     private void OnSearch(object sender, TextChangedEventArgs e) => Refresh(_current);
 
@@ -717,9 +778,11 @@ public partial class MainWindow : Window, IBridgeHost
         DetailHeading.Text = isNew ? Loc.T("New login", "Yeni kayıt") : e.Title;
         DetailHost.Text = isNew ? "" : OriginMatch.Host(e.Url) ?? e.Username;
         var tile = new Row(e, Issue.None);
-        DetailTile.Background = tile.TileBrush;
+        DetailTile.Background = isNew ? (Brush)FindResource("AccentSoft") : tile.SolidBrush;
+        DetailBanner.Background = new LinearGradientBrush(isNew ? Color.FromArgb(0x50, 0x4F, 0xB3, 0xA9) : tile.Wash(0x5A), Colors.Transparent, 90);
         DetailInitial.Text = isNew ? "+" : tile.Initial;
-        DetailInitial.Foreground = tile.InitialBrush;
+        DetailInitial.Foreground = isNew ? (Brush)FindResource("Accent") : Brushes.White;
+        if (_current != _lastShown) { _lastShown = _current; Motion.FadeUp(Detail, 0, 8, 240); }
         FTitle.Text = e.Title;
         FUrl.Text = e.Url;
         FUser.Text = e.Username;
@@ -743,9 +806,11 @@ public partial class MainWindow : Window, IBridgeHost
         ShowPane(Detail);
     }
 
+    private Entry? _lastShown;
+
     private void ShowPane(UIElement? pane)
     {
-        Detail.Visibility = pane == Detail ? Visibility.Visible : Visibility.Collapsed;
+        Detail.Visibility = DetailBanner.Visibility = pane == Detail ? Visibility.Visible : Visibility.Collapsed;
         NoSelection.Visibility = pane is null ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -861,7 +926,7 @@ public partial class MainWindow : Window, IBridgeHost
 
     private async void OnShowPwd(object sender, RoutedEventArgs e)
     {
-        bool show = FPwdPlain.Visibility != Visibility.Visible;
+        bool show = FPwd.Visibility == Visibility.Visible;
         if (show && !_pwdDirty && !_isNew && _vault is not null && _current is { } entry)
         {
             if (!await MayRevealAsync(entry) || _vault is null || _current != entry) return;
@@ -873,10 +938,29 @@ public partial class MainWindow : Window, IBridgeHost
 
     private void ShowPlain(bool show)
     {
-        FPwdPlain.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        // Viewing: a revealed password is drawn in colour, digits and symbols apart from letters (no 0/O or l/1 guessing).
+        bool coloured = show && !_editing;
+        PwdColored.Visibility = coloured ? Visibility.Visible : Visibility.Collapsed;
+        if (coloured) Colorize(PwdColored, FPwdPlain.Text); else PwdColored.Inlines.Clear();
+        bool plain = show && _editing;
+        FPwdPlain.Visibility = plain ? Visibility.Visible : Visibility.Collapsed;
         FPwd.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
-        ShowIcon.Text = show ? "" : "";
+        ShowIcon.Text = show ? "\uED1A" : "\uE7B3";
         UpdateSealedHint();
+    }
+
+    /// <summary>Letters in the text colour, digits in blue, symbols in teal.</summary>
+    private static void Colorize(TextBlock tb, string text)
+    {
+        tb.Inlines.Clear();
+        foreach (char c in text)
+        {
+            var run = new System.Windows.Documents.Run(c.ToString());
+            if (char.IsDigit(c)) run.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "Info");
+            else if (!char.IsLetter(c)) run.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "Accent");
+            tb.Inlines.Add(run);
+        }
+        System.Windows.Automation.AutomationProperties.SetName(tb, text);
     }
 
     private void OnGenerate(object sender, RoutedEventArgs e)
@@ -1115,11 +1199,22 @@ public partial class MainWindow : Window, IBridgeHost
 
     // ── Helpers ────────────────────────────────────────────────────────────
 
+    /// <summary>The big copy button says "Copied" for a moment, then returns.</summary>
+    private void FlashCopied()
+    {
+        if (!BigCopyPwd.IsVisible) return;
+        BigCopyPwdLabel.Text = Loc.T("Copied", "Kopyalandı");
+        Motion.FadeUp(BigCopyPwd, 0, 3, 180);
+        var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.4) };
+        t.Tick += (_, _) => { t.Stop(); BigCopyPwdLabel.Text = Loc.T("Copy password", "Parolayı kopyala"); };
+        t.Start();
+    }
+
     private void OnToastClose(object sender, RoutedEventArgs e) { _toastTimer.Stop(); Toast.Visibility = Visibility.Collapsed; }
 
     private void CopiedToast(bool ok, string done)
     {
-        if (ok) ShowToast(done);
+        if (ok) { ShowToast(done); FlashCopied(); }
         else ShowToast(Loc.T("Clipboard busy. Try again.", "Pano meşgul. Tekrar dene."), 3, problem: true);
     }
 
@@ -1176,6 +1271,8 @@ public partial class MainWindow : Window, IBridgeHost
         private static readonly double[] Hues = [174, 200, 222, 262, 320, 350, 18, 36, 140, 96];
         private double Hue => Hues[(int)((uint)StableHash(OriginMatch.Host(Entry.Url) ?? Entry.Title) % (uint)Hues.Length)];
         public Brush TileBrush => new SolidColorBrush(Hsl(Hue, 0.45, 0.5, 0x33));
+        public Brush SolidBrush => new LinearGradientBrush(Hsl(Hue, 0.5, 0.52, 0xFF), Hsl(Hue, 0.55, 0.36, 0xFF), 60);
+        public Color Wash(byte alpha) => Hsl(Hue, 0.5, 0.45, alpha);
         public Brush InitialBrush => new SolidColorBrush(Hsl(Hue, 0.55, App.IsLight ? 0.32 : 0.72, 0xFF));
 
         private static int StableHash(string s) { unchecked { int h = 23; foreach (char c in s.ToLowerInvariant()) h = h * 31 + c; return h; } }

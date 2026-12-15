@@ -40,7 +40,7 @@ internal static class Qa
         foreach (var (page, n) in new[] { ("health", 3), ("gen", 4), ("security", 5), ("fav", 6) })
         {
             w.QaPage(page);
-            await Settle(page == "security" ? 1500 : 400);
+            await Settle(page == "security" ? 1600 : 1300);
             Shot(w, Path.Combine(outDir, $"{n}-{page}.png"));
         }
         w.Width = 900; w.QaPage("vault");
@@ -74,7 +74,7 @@ internal static class Qa
         v.Save();
     }
 
-    private static async Task Settle(int ms = 400)
+    private static async Task Settle(int ms = 1300)
     {
         await Application.Current.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         await Task.Delay(ms);
