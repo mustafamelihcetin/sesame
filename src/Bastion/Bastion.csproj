@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ApplicationIcon>Assets\bastion.ico</ApplicationIcon>
+    <AssemblyName>Bastion</AssemblyName>
+    <Product>Bastion</Product>
+    <Description>A local, offline password vault</Description>
+    <NoWarn>$(NoWarn);WPF0001</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\bastion.ico" />
+    <Resource Include="Assets\bastion.png" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Bastion.Core\Bastion.Core.csproj" />
+  </ItemGroup>
+
+</Project>
