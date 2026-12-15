@@ -88,7 +88,7 @@ internal sealed class TrayMenu : Window
         var logo = new Image { Source = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Assets/sesame.png")), Width = 24, Height = 24 };
         RenderOptions.SetBitmapScalingMode(logo, BitmapScalingMode.HighQuality);
         head.Children.Add(logo);
-        var names = new StackPanel { Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        var names = new StackPanel { Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         names.Children.Add(Text("Sesame", 13, FontWeights.SemiBold, "TextFillColorPrimaryBrush"));
         names.Children.Add(Text(main.IsUnlocked ? Loc.T($"Open · {main.EntryCount} logins", $"Açık · {main.EntryCount} kayıt") : Loc.T("Locked", "Kilitli"),
             12, FontWeights.Normal, "TextFillColorSecondaryBrush"));
@@ -144,7 +144,7 @@ internal sealed class TrayMenu : Window
     private Button Item(string glyph, string label, Action act, string hint = "")
     {
         var d = new DockPanel();
-        var icon = new TextBlock { Text = glyph, FontSize = 14, Width = 26, VerticalAlignment = VerticalAlignment.Center };
+        var icon = new TextBlock { Text = glyph, FontSize = 14, Width = 30, VerticalAlignment = VerticalAlignment.Center };
         icon.SetResourceReference(TextBlock.FontFamilyProperty, "IconFont");
         icon.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
         d.Children.Add(icon);
