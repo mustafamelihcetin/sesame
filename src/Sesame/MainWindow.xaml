@@ -571,6 +571,17 @@
             </Border>
         </Grid>
 
+        <!-- Privacy curtain: while Sesame isn't the active window its content is blurred and covered. -->
+        <Border x:Name="Curtain" Grid.Row="1" Visibility="Collapsed" Background="#8C101413">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Image Source="Assets/sesame.png" Width="56" Height="56" RenderOptions.BitmapScalingMode="HighQuality">
+                    <Image.Effect><DropShadowEffect Color="#4FB3A9" BlurRadius="24" ShadowDepth="0" Opacity="0.5" /></Image.Effect>
+                </Image>
+                <TextBlock x:Name="CurtainTitle" FontSize="16" FontWeight="SemiBold" Foreground="White" HorizontalAlignment="Center" Margin="0,14,0,4" />
+                <TextBlock x:Name="CurtainText" FontSize="13" Foreground="#CCFFFFFF" HorizontalAlignment="Center" />
+            </StackPanel>
+        </Border>
+
         <!-- Toast -->
         <Border x:Name="Toast" Grid.Row="1" Style="{StaticResource LoaderPill}" VerticalAlignment="Bottom" Margin="0,0,0,28" Visibility="Collapsed">
             <StackPanel Orientation="Horizontal">

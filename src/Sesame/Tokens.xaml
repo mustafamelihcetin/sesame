@@ -234,6 +234,8 @@
     <!-- A whole row that acts as a button: no box at rest, a soft fill on hover (rail card findings). -->
     <Style x:Key="RowButton" TargetType="Button">
         <Setter Property="Cursor" Value="Hand" />
+        <!-- Not based on the Fluent button, so the text colour must come from the theme here. -->
+        <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
         <Setter Property="Padding" Value="6,5" />
         <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocus}" />
         <Setter Property="Template">

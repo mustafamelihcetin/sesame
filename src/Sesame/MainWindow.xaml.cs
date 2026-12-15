@@ -25,7 +25,9 @@ public partial class MainWindow : Window, IBridgeHost
     private static readonly string VaultPath = Path.Combine(Dir, "vault.sesame");
     private static readonly string KeyPath = Path.Combine(Dir, "vault.skey");
     private static readonly string ExtensionDir = Path.Combine(Dir, "chrome-extension");
-    private static readonly TimeSpan IdleLock = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan IdleLock = TimeSpan.FromMinutes(2);
+    /// <summary>Away from Sesame (another window in front) this long, and the vault locks.</summary>
+    private static readonly TimeSpan AwayLock = TimeSpan.FromSeconds(60);
 
     private Vault? _vault;
     private Entry? _current;
@@ -79,10 +81,38 @@ public partial class MainWindow : Window, IBridgeHost
         _pipe = new PipeServer(req => Dispatcher.InvokeAsync(() => bridge.HandleAsync(req)).Task.Unwrap(), TrustOriginAsync);
         _pipe.Start();
         _tray = new Tray(this);
+        _away.Tick += (_, _) => { _away.Stop(); if (_vault is not null && !IsActive) { Lock(); } };
+        Activated += (_, _) => OnBack();
+        Deactivated += (_, _) => Dispatcher.BeginInvoke(OnAway, DispatcherPriority.Background);
         new WindowInteropHelper(this).EnsureHandle(); // hotkey works even when started hidden in the tray
     }
 
     private Tray? _tray;
+    private readonly DispatcherTimer _away = new() { Interval = AwayLock };
+    private bool _helloBusy;
+
+    /// <summary>Another window came to the front: cover the vault at once, lock it if you stay away.</summary>
+    private void OnAway()
+    {
+        if (_vault is null || IsActive) return;
+        // Sesame's own dialogs and menus don't count as leaving.
+        if (Application.Current.Windows.OfType<Window>().Any(w => w != this && w.IsActive)) return;
+        VaultView.Effect = new System.Windows.Media.Effects.BlurEffect { Radius = 28 };
+        CurtainTitle.Text = Loc.T("Sesame is hidden", "Sesame gizlendi");
+        CurtainText.Text = Loc.T("Click to show. It locks after a minute away.", "Göstermek için tıkla. Bir dakika uzak kalırsan kilitlenir.");
+        Curtain.Visibility = Visibility.Visible;
+        _away.Stop(); _away.Start();
+    }
+
+    /// <summary>Back to Sesame: lift the curtain, or offer Windows Hello straight away if it locked meanwhile.</summary>
+    private void OnBack()
+    {
+        _away.Stop();
+        VaultView.Effect = null;
+        Curtain.Visibility = Visibility.Collapsed;
+        if (_vault is null && !FirstRun && HelloAllowedNow && !_helloBusy && LockView.IsVisible)
+            OnHelloUnlock(this, new RoutedEventArgs());
+    }
     private bool _quitting, _toldTray;
 
     public bool IsUnlocked => _vault is not null;
@@ -313,7 +343,17 @@ public partial class MainWindow : Window, IBridgeHost
             _settings.LastPasswordUnlock = DateTimeOffset.UtcNow;
             _settings.Save(Dir);
             Opened(v);
-            if (first) ShowToast(Loc.T("Vault ready. Back it up to a USB stick.", "Kasa hazır. Bir USB belleğe yedekle."), 5);
+            if (first)
+            {
+                ShowToast(Loc.T("Vault ready. Back it up to a USB stick.", "Kasa hazır. Bir USB belleğe yedekle."), 5);
+                // One gentle offer, once: the extension is what makes Sesame effortless day to day.
+                await Task.Delay(900);
+                if (Dialog.Show(this, Loc.T("Add Sesame to Chrome?\n\nThen logins fill with one click. You can do this later under Security.",
+                                            "Sesame Chrome'a eklensin mi?\n\nBöylece girişler tek tıkla dolar. Sonra Güvenlik'ten de ekleyebilirsin."),
+                        "Sesame", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.Yes,
+                        yes: Loc.T("Add to Chrome", "Chrome'a ekle"), no: Loc.T("Later", "Sonra")) == MessageBoxResult.Yes)
+                    GuideExtension();
+            }
         }
         catch (WrongCredentialsException) { Fail(Loc.T("That password isn't right. Try again.", "Parola doğru değil. Tekrar dene.")); Master.SelectAll(); Motion.Shake(LockCard); }
         catch (FileNotFoundException) { Fail(Loc.T("Key file missing. Copy vault.skey from your backup to ", "Anahtar dosyası yok. Yedekteki vault.skey'i şuraya kopyala: ") + Dir); }
@@ -323,6 +363,8 @@ public partial class MainWindow : Window, IBridgeHost
 
     private async void OnHelloUnlock(object sender, RoutedEventArgs e)
     {
+        if (_helloBusy) return;
+        _helloBusy = true;
         Busy(Loc.T("Waiting for Windows Hello…", "Windows Hello bekleniyor…"));
         try
         {
@@ -337,7 +379,7 @@ public partial class MainWindow : Window, IBridgeHost
             ShowLock();
         }
         catch (Exception ex) { Fail(ex.Message); }
-        finally { NotBusy(); }
+        finally { NotBusy(); _helloBusy = false; }
     }
 
     private void Busy(string text)
@@ -356,6 +398,10 @@ public partial class MainWindow : Window, IBridgeHost
     {
         if (_vault is null) return;
         _editing = false;
+        _away.Stop();
+        SecureClipboard.ClearNow();
+        VaultView.Effect = null;
+        Curtain.Visibility = Visibility.Collapsed;
         _vault.Dispose();
         _vault = null;
         _current = null;
@@ -1037,9 +1083,11 @@ public partial class MainWindow : Window, IBridgeHost
         HelloToggle.IsEnabled = _helloSupported;
 
         bool paired = _settings.TrustedOrigins.Contains(Pipe.ExtensionOrigin);
-        SecExtText.Text = paired ? Loc.T("Connected.", "Bağlı.") : Loc.T(
-            "To add: chrome://extensions → Developer mode → Load unpacked → pick the folder.",
-            "Eklemek için: chrome://extensions → Geliştirici modu → Paketlenmemiş öğe yükle → klasörü seç.");
+        SecExtText.Text = paired
+            ? Loc.T("Connected. Fill logins in Chrome with Ctrl+Shift+L.", "Bağlı. Chrome'da Ctrl+Shift+L ile giriş doldur.")
+            : Loc.T("Fill logins in Chrome with one click. Takes a minute to add.", "Chrome'da tek tıkla giriş doldur. Eklemek bir dakika sürer.");
+        ExtFolder.Content = paired ? Loc.T("Show again", "Tekrar göster") : Loc.T("Add to Chrome", "Chrome'a ekle");
+        ExtFolder.Style = (Style)FindResource(paired ? typeof(Button) : "PrimaryButton");
         ExtUnpair.IsEnabled = paired;
 
         bool admin = SystemChecks.DailyAccountIsAdmin();
@@ -1092,9 +1140,27 @@ public partial class MainWindow : Window, IBridgeHost
 
     private void OnFamily(object sender, RoutedEventArgs e) => SystemChecks.Open("https://malthen.dev/projectdetail/kestrel");
 
-    private void OnExtFolder(object sender, RoutedEventArgs e)
+    private void OnExtFolder(object sender, RoutedEventArgs e) => GuideExtension();
+
+    /// <summary>
+    /// Chrome only lets an app add an extension silently when it comes from the Web Store, so we walk the user
+    /// through "Load unpacked": open the extensions page, show the folder, copy its path, say the three steps.
+    /// </summary>
+    private void GuideExtension()
     {
-        try { ExtensionFiles.Extract(ExtensionDir); SystemChecks.Open(ExtensionDir); } catch (Exception ex) { ShowToast(ex.Message, 5, problem: true); }
+        try
+        {
+            ExtensionFiles.Extract(ExtensionDir);
+            try { Clipboard.SetText(ExtensionDir); } catch { /* clipboard busy: the steps still show the path */ }
+            bool chrome = SystemChecks.OpenChromeExtensions();
+            System.Diagnostics.Process.Start("explorer.exe", $"\"{ExtensionDir}\"");
+            Dialog.Show(this, Loc.T(
+                $"Add Sesame to Chrome\n\n1. Turn on Developer mode (top right of the page that just opened).\n2. Choose \"Load unpacked\".\n3. Paste the folder path (already copied) and choose Select folder.\n\nFolder: {ExtensionDir}\n\nThe first time you use it, Sesame asks you to confirm the connection.",
+                $"Sesame'i Chrome'a ekle\n\n1. Az önce açılan sayfanın sağ üstünden Geliştirici modunu aç.\n2. \"Paketlenmemiş öğe yükle\"yi seç.\n3. Klasör yolunu yapıştır (zaten kopyalandı) ve Klasör seç'e bas.\n\nKlasör: {ExtensionDir}\n\nİlk kullanımda Sesame bağlantıyı onaylamanı ister.")
+                + (chrome ? "" : Loc.T("\n\nChrome wasn't found. Open chrome://extensions in Chrome yourself.", "\n\nChrome bulunamadı. chrome://extensions sayfasını Chrome'da kendin aç.")),
+                "Sesame", MessageBoxButton.OK, MessageBoxImage.Information, yes: Loc.T("Got it", "Anladım"));
+        }
+        catch (Exception ex) { ShowToast(Loc.T("Couldn't prepare the extension: ", "Eklenti hazırlanamadı: ") + ex.Message, problem: true); }
     }
 
     private void OnExtUnpair(object sender, RoutedEventArgs e)
@@ -1243,7 +1309,12 @@ public partial class MainWindow : Window, IBridgeHost
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (msg == WmHotKey && wParam.ToInt32() == HotKeyId) { BringToFront(); handled = true; }
+        if (msg == WmHotKey && wParam.ToInt32() == HotKeyId)
+        {
+            // Second press hides Sesame at once, e.g. when someone walks up.
+            if (IsActive && IsVisible && WindowState != WindowState.Minimized) Hide(); else BringToFront();
+            handled = true;
+        }
         return IntPtr.Zero;
     }
 

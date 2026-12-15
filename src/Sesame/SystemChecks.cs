@@ -1,3 +1,4 @@
+using System.IO;
 using System.Diagnostics;
 using System.Security.Claims;
 using System.Security.Principal;
@@ -51,6 +52,20 @@ internal static class SystemChecks
             return p.ExitCode == 0;
         }
         catch { return false; } // UAC declined
+    }
+
+    /// <summary>Opens Chrome on its extensions page. False when Chrome isn't installed.</summary>
+    public static bool OpenChromeExtensions()
+    {
+        string? chrome = null;
+        foreach (var hive in new[] { Registry.CurrentUser, Registry.LocalMachine })
+        {
+            using var k = hive.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe");
+            if (k?.GetValue("") is string path && File.Exists(path)) { chrome = path; break; }
+        }
+        if (chrome is null) return false;
+        try { Process.Start(new ProcessStartInfo(chrome, "chrome://extensions") { UseShellExecute = false }); return true; }
+        catch { return false; }
     }
 
     public static void Open(string uri)
