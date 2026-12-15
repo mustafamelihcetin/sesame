@@ -82,14 +82,14 @@ internal sealed class TrayMenu : Window
         Closing += (_, _) => _closing = true;
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
 
-        var stack = new StackPanel { Width = 260, Margin = new Thickness(6) };
+        var stack = new StackPanel { MinWidth = 200, Margin = new Thickness(4) };
 
-        var head = new DockPanel { Margin = new Thickness(12, 10, 12, 10) };
-        var logo = new Image { Source = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Assets/sesame.png")), Width = 28, Height = 28 };
+        var head = new DockPanel { Margin = new Thickness(10, 8, 12, 8) };
+        var logo = new Image { Source = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Assets/sesame.png")), Width = 24, Height = 24 };
         RenderOptions.SetBitmapScalingMode(logo, BitmapScalingMode.HighQuality);
         head.Children.Add(logo);
-        var names = new StackPanel { Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-        names.Children.Add(Text("Sesame", 14, FontWeights.SemiBold, "TextFillColorPrimaryBrush"));
+        var names = new StackPanel { Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        names.Children.Add(Text("Sesame", 13, FontWeights.SemiBold, "TextFillColorPrimaryBrush"));
         names.Children.Add(Text(main.IsUnlocked ? Loc.T($"Open · {main.EntryCount} logins", $"Açık · {main.EntryCount} kayıt") : Loc.T("Locked", "Kilitli"),
             12, FontWeights.Normal, "TextFillColorSecondaryBrush"));
         head.Children.Add(names);
@@ -102,7 +102,7 @@ internal sealed class TrayMenu : Window
         if (main.IsUnlocked) stack.Children.Add(Item("", Loc.T("Lock", "Kilitle"), main.LockNow));
         stack.Children.Add(Divider());
         bool auto = Autostart.On;
-        stack.Children.Add(Item(auto ? "" : "", Loc.T("Start with Windows", "Windows ile başlat"), () => Autostart.On = !auto));
+        stack.Children.Add(Item("\uE7E8", Loc.T("Start with Windows", "Windows ile başlat"), () => Autostart.On = !auto, auto ? "\uE73E" : ""));
         stack.Children.Add(Divider());
         stack.Children.Add(Item("", Loc.T("Quit", "Çık"), main.Quit));
 
@@ -136,27 +136,28 @@ internal sealed class TrayMenu : Window
 
     private static Border Divider()
     {
-        var b = new Border { Height = 1, Margin = new Thickness(8, 4, 8, 4) };
+        var b = new Border { Height = 1, Margin = new Thickness(4, 3, 4, 3) };
         b.SetResourceReference(Border.BackgroundProperty, "DividerStrokeColorDefaultBrush");
         return b;
     }
 
     private Button Item(string glyph, string label, Action act, string hint = "")
     {
-        var d = new DockPanel { Width = 218 };
-        var icon = new TextBlock { Text = glyph, FontSize = 15, Width = 28, VerticalAlignment = VerticalAlignment.Center };
+        var d = new DockPanel();
+        var icon = new TextBlock { Text = glyph, FontSize = 14, Width = 26, VerticalAlignment = VerticalAlignment.Center };
         icon.SetResourceReference(TextBlock.FontFamilyProperty, "IconFont");
         icon.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
         d.Children.Add(icon);
         var h = Text(hint, 12, FontWeights.Normal, "TextFillColorSecondaryBrush");
-        h.Margin = new Thickness(12, 0, 0, 0);
+        if (hint.Length == 1) { h.SetResourceReference(TextBlock.FontFamilyProperty, "IconFont"); h.FontSize = 14; h.SetResourceReference(TextBlock.ForegroundProperty, "AccentTextFillColorPrimaryBrush"); }
+        h.Margin = new Thickness(24, 0, 0, 0);
         DockPanel.SetDock(h, Dock.Right);
         d.Children.Add(h);
-        d.Children.Add(Text(label, 14, FontWeights.Normal, "TextFillColorPrimaryBrush"));
+        d.Children.Add(Text(label, 13, FontWeights.Normal, "TextFillColorPrimaryBrush"));
         var b = new Button
         {
-            Content = d, HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(12, 9, 12, 9),
-            Background = Brushes.Transparent, BorderThickness = new Thickness(0), Margin = new Thickness(0, 1, 0, 1),
+            Content = d, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(10, 7, 14, 7),
+            Background = Brushes.Transparent, BorderThickness = new Thickness(0), Margin = new Thickness(0),
         };
         System.Windows.Automation.AutomationProperties.SetName(b, label);
         b.Click += (_, _) => { if (!_closing) Close(); act(); };
