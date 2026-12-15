@@ -50,7 +50,37 @@ public sealed class Vault : IDisposable
         }
         catch (CryptographicException) { throw new WrongCredentialsException(); }
         finally { CryptographicOperations.ZeroMemory(master); }
+        return OpenBody(path, file, vaultKey);
+    }
 
+    /// <summary>Seals the vault key for quick unlock (Windows Hello). The key itself never leaves this class unsealed.</summary>
+    public byte[] SealVaultKey(ReadOnlySpan<byte> wrappingKey)
+    {
+        EnsureOpen();
+        return Aead.Seal(wrappingKey, _vaultKey, QuickUnlockAad);
+    }
+
+    /// <summary>Opens with a vault key sealed by <see cref="SealVaultKey"/>.</summary>
+    public static Vault OpenWithSealedKey(string path, ReadOnlySpan<byte> sealedKey, ReadOnlySpan<byte> wrappingKey)
+    {
+        var file = VaultFile.Parse(File.ReadAllBytes(path));
+        byte[] vaultKey = GC.AllocateUninitializedArray<byte>(Kdf.KeySize, pinned: true);
+        byte[]? plain = null;
+        try
+        {
+            plain = Aead.Open(wrappingKey, sealedKey, QuickUnlockAad);
+            if (plain.Length != Kdf.KeySize) throw new CryptographicException();
+            plain.CopyTo(vaultKey, 0);
+        }
+        catch (CryptographicException) { throw new WrongCredentialsException(); }
+        finally { if (plain is not null) CryptographicOperations.ZeroMemory(plain); }
+        return OpenBody(path, file, vaultKey);
+    }
+
+    private static ReadOnlySpan<byte> QuickUnlockAad => "bastion/quick-unlock/v1"u8;
+
+    private static Vault OpenBody(string path, VaultFile file, byte[] vaultKey)
+    {
         byte[] json;
         try { json = Aead.Open(vaultKey, file.Body, file.BodyAad()); }
         catch (CryptographicException) { throw new InvalidDataException("The vault file is damaged or was changed outside Bastion."); }

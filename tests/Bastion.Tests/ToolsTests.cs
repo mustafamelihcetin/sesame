@@ -1,0 +1,170 @@
+using System.Text;
+using System.Text.Json.Nodes;
+using Bastion.Core.Bridge;
+using Bastion.Core.Crypto;
+using Bastion.Core.Tools;
+using Bastion.Core.Vault;
+
+namespace Bastion.Tests;
+
+public sealed class ToolsTests : IDisposable
+{
+    private static readonly KdfParams Fast = new(19 * 1024, 1, 1);
+    private readonly string _dir = Directory.CreateTempSubdirectory("bastion-test-").FullName;
+    private readonly byte[] _key = KeyFile.Generate();
+    public void Dispose() => Directory.Delete(_dir, recursive: true);
+    private Vault NewVault() => Vault.Create(Path.Combine(_dir, Guid.NewGuid() + ".bastion"), "pw", _key, Fast);
+
+    [Theory]
+    [InlineData("https://bank.com.tr", "https://bank.com.tr/login", true)]
+    [InlineData("bank.com.tr", "https://www.bank.com.tr/", true)]
+    [InlineData("https://www.bank.com.tr", "https://giris.bank.com.tr/", true)]
+    [InlineData("https://bank.com.tr", "https://bank-login.com/", false)]
+    [InlineData("https://bank.com.tr", "https://bank.com.tr.evil.io/", false)]
+    [InlineData("https://bank.com.tr", "https://evilbank.com.tr/", false)]
+    [InlineData("https://bank.com.tr", "http://bank.com.tr/", false)]          // no plain HTTP
+    [InlineData("https://giris.bank.com.tr", "https://bank.com.tr/", false)]   // parent never gets a child's login
+    [InlineData("", "https://bank.com.tr/", false)]
+    [InlineData("http://localhost:3000", "http://localhost:3000/x", true)]
+    public void Origin_matching_is_strict(string saved, string page, bool expected) =>
+        Assert.Equal(expected, OriginMatch.Matches(saved, page));
+
+    [Fact]
+    public void Imports_chrome_csv_with_quotes_and_commas()
+    {
+        string csv = "﻿name,url,username,password,note\r\nBanka,https://bank.com.tr/,ben,\"p,a\"\"ss \",\"çok\nsatırlı\"\nboş,https://x.com,,,\n";
+        var l = CsvImport.Parse(csv);
+        var a = Assert.Single(l);
+        Assert.Equal(("Banka", "ben", "p,a\"ss ", "çok\nsatırlı"), (a.Title, a.Username, a.Password, a.Notes));
+    }
+
+    [Fact]
+    public void Imports_bitwarden_and_keepass_headers()
+    {
+        var bw = CsvImport.Parse("folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n,,login,Site,,,0,https://s.com,u1,p1,\n");
+        Assert.Equal(("Site", "https://s.com", "u1", "p1"), (bw[0].Title, bw[0].Url, bw[0].Username, bw[0].Password));
+        var kp = CsvImport.Parse("\"Group\",\"Title\",\"Username\",\"Password\",\"URL\",\"Notes\"\n\"Root\",\"K\",\"u2\",\"p2\",\"https://k.com\",\"n\"\n");
+        Assert.Equal(("K", "https://k.com", "u2", "p2", "n"), (kp[0].Title, kp[0].Url, kp[0].Username, kp[0].Password, kp[0].Notes));
+    }
+
+    [Fact]
+    public void Import_skips_duplicates()
+    {
+        using var v = NewVault();
+        var logins = CsvImport.Parse("name,url,username,password\nA,https://a.com,u,p\nA,https://a.com,u,p\nA2,https://a.com,u,other\n");
+        Assert.Equal((2, 1), CsvImport.AddTo(v, logins));
+    }
+
+    [Fact]
+    public void Shred_removes_the_file()
+    {
+        string p = Path.Combine(_dir, "export.csv");
+        File.WriteAllText(p, "name,password\nx,secret");
+        CsvImport.ShredFile(p);
+        Assert.False(File.Exists(p));
+    }
+
+    [Fact]
+    public void Health_flags_weak_reused_and_old()
+    {
+        using var v = NewVault();
+        var weak = v.Add(new Entry { Title = "w" }, "123456");
+        var r1 = v.Add(new Entry { Title = "r1" }, "Same-Strong-Pass-99");
+        var r2 = v.Add(new Entry { Title = "r2" }, "Same-Strong-Pass-99");
+        var old = v.Add(new Entry { Title = "o", PasswordChanged = DateTimeOffset.UtcNow.AddYears(-2) }, PasswordGenerator.Generate());
+        var good = v.Add(new Entry { Title = "g" }, "dört ilgisiz kelime burada yan yana");
+        var rep = Health.Analyze(v);
+        Assert.Equal(Issue.Weak, rep.Of(weak));
+        Assert.Equal(Issue.Reused, rep.Of(r1) & rep.Of(r2));
+        Assert.Equal(Issue.Old, rep.Of(old));
+        Assert.Equal(Issue.None, rep.Of(good));
+    }
+
+    [Fact]
+    public void Quick_unlock_roundtrip_and_wrong_key()
+    {
+        string path = Path.Combine(_dir, "q.bastion");
+        byte[] kek = KeyFile.Generate(), sealedKey;
+        using (var v = Vault.Create(path, "pw", _key, Fast)) { v.Add(new Entry { Title = "a" }, "pa"); v.Save(); sealedKey = v.SealVaultKey(kek); }
+        using (var again = Vault.OpenWithSealedKey(path, sealedKey, kek)) Assert.Equal("pa", again.RevealPassword(again.Entries[0]));
+        Assert.Throws<WrongCredentialsException>(() => Vault.OpenWithSealedKey(path, sealedKey, KeyFile.Generate()));
+    }
+
+    [Fact]
+    public void Native_messaging_framing_roundtrips_and_rejects_huge()
+    {
+        var ms = new MemoryStream();
+        NativeMessaging.Write(ms, "{\"a\":1}"u8);
+        ms.Position = 0;
+        Assert.Equal("{\"a\":1}", Encoding.UTF8.GetString(NativeMessaging.Read(ms)!));
+        Assert.Null(NativeMessaging.Read(ms));
+        var huge = new MemoryStream(BitConverter.GetBytes(10_000_000));
+        Assert.Throws<InvalidDataException>(() => NativeMessaging.Read(huge));
+    }
+
+    private sealed class FakeHost(Vault? v, bool allow = true) : IBridgeHost
+    {
+        public Vault? Vault { get; set; } = v;
+        public int Shown, Changed;
+        public void ShowWindow() => Shown++;
+        public Task<bool> ConfirmCriticalAsync(Entry e) => Task.FromResult(allow);
+        public Task<bool> ConfirmSaveAsync(string host, string username, bool update) => Task.FromResult(allow);
+        public void VaultChanged() => Changed++;
+    }
+
+    private static Task<JsonObject> Ask(BridgeService b, string json) => b.HandleAsync((JsonObject)JsonNode.Parse(json)!);
+
+    [Fact]
+    public async Task Bridge_lists_only_matching_logins_without_passwords()
+    {
+        using var v = NewVault();
+        v.Add(new Entry { Title = "Bank", Url = "https://bank.com.tr", Username = "u" }, "secret1");
+        v.Add(new Entry { Title = "Other", Url = "https://other.com", Username = "o" }, "secret2");
+        var b = new BridgeService(new FakeHost(v));
+        var r = await Ask(b, """{"type":"query","url":"https://www.bank.com.tr/login"}""");
+        var logins = r["logins"]!.AsArray();
+        Assert.Single(logins);
+        Assert.DoesNotContain("secret", r.ToJsonString());
+    }
+
+    [Fact]
+    public async Task Bridge_refuses_fill_for_another_site_and_honours_critical()
+    {
+        using var v = NewVault();
+        var e = v.Add(new Entry { Title = "Bank", Url = "https://bank.com.tr", Username = "u", Critical = true }, "secret1");
+        var ok = new BridgeService(new FakeHost(v, allow: true));
+        var r = await Ask(ok, $$"""{"type":"fill","id":"{{e.Id}}","url":"https://bank.com.tr/"}""");
+        Assert.Equal("secret1", (string?)r["password"]);
+        r = await Ask(ok, $$"""{"type":"fill","id":"{{e.Id}}","url":"https://bank-com-tr.evil.io/"}""");
+        Assert.Equal("notForThisSite", (string?)r["error"]);
+        var no = new BridgeService(new FakeHost(v, allow: false));
+        r = await Ask(no, $$"""{"type":"fill","id":"{{e.Id}}","url":"https://bank.com.tr/"}""");
+        Assert.Equal("declined", (string?)r["error"]);
+    }
+
+    [Fact]
+    public async Task Bridge_saves_new_and_updates_existing()
+    {
+        using var v = NewVault();
+        var host = new FakeHost(v);
+        var b = new BridgeService(host);
+        await Ask(b, """{"type":"save","url":"https://shop.com/login","username":"me","password":"p1"}""");
+        var r = await Ask(b, """{"type":"save","url":"https://shop.com/account","username":"ME","password":"p2"}""");
+        Assert.True((bool)r["updated"]!);
+        var e = Assert.Single(v.Entries);
+        Assert.Equal("p2", v.RevealPassword(e));
+        Assert.Equal("https://shop.com", e.Url);
+        Assert.Equal(2, host.Changed);
+        r = await Ask(b, """{"type":"save","url":"http://shop.com/","username":"x","password":"y"}""");
+        Assert.Equal("insecure", (string?)r["error"]);
+    }
+
+    [Fact]
+    public async Task Bridge_when_locked_reveals_nothing_and_shows_window()
+    {
+        var host = new FakeHost(null);
+        var r = await Ask(new BridgeService(host), """{"type":"query","url":"https://a.com"}""");
+        Assert.True((bool)r["locked"]!);
+        Assert.Equal(1, host.Shown);
+    }
+}
