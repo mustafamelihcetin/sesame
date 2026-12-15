@@ -13,7 +13,7 @@ public sealed class Dialog : Window
 {
     MessageBoxResult _result;
 
-    Dialog(Window? owner, string text, string caption, MessageBoxButton buttons, MessageBoxImage image, MessageBoxResult def)
+    Dialog(Window? owner, string text, string caption, MessageBoxButton buttons, MessageBoxImage image, MessageBoxResult def, string? yes, string? no)
     {
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
@@ -52,10 +52,11 @@ public sealed class Dialog : Window
         var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 24, 0, 0) };
         (MessageBoxResult r, string label)[] choices = buttons switch
         {
-            MessageBoxButton.OKCancel => [(MessageBoxResult.Cancel, Loc.T("Cancel", "Vazgeç")), (MessageBoxResult.OK, Loc.T("Continue", "Devam et"))],
-            MessageBoxButton.YesNo => [(MessageBoxResult.No, Loc.T("No", "Hayır")), (MessageBoxResult.Yes, Loc.T("Yes", "Evet"))],
-            MessageBoxButton.YesNoCancel => [(MessageBoxResult.Cancel, Loc.T("Cancel", "Vazgeç")), (MessageBoxResult.No, Loc.T("No", "Hayır")), (MessageBoxResult.Yes, Loc.T("Yes", "Evet"))],
-            _ => [(MessageBoxResult.OK, Loc.T("OK", "Tamam"))],
+            // Buttons say what they do ("Delete login"), so the choice is clear without reading the text.
+            MessageBoxButton.OKCancel => [(MessageBoxResult.Cancel, Loc.T("Cancel", "Vazgeç")), (MessageBoxResult.OK, yes ?? Loc.T("Continue", "Devam et"))],
+            MessageBoxButton.YesNo => [(MessageBoxResult.No, no ?? Loc.T("No", "Hayır")), (MessageBoxResult.Yes, yes ?? Loc.T("Yes", "Evet"))],
+            MessageBoxButton.YesNoCancel => [(MessageBoxResult.Cancel, Loc.T("Cancel", "Vazgeç")), (MessageBoxResult.No, no ?? Loc.T("No", "Hayır")), (MessageBoxResult.Yes, yes ?? Loc.T("Yes", "Evet"))],
+            _ => [(MessageBoxResult.OK, yes ?? Loc.T("OK", "Tamam"))],
         };
         // Escape and closing mean the cautious answer; Enter means the default (or the cautious one when none is given).
         var cautious = choices[0].r;
@@ -110,9 +111,9 @@ public sealed class Dialog : Window
     }
 
     public static MessageBoxResult Show(Window? owner, string text, string caption = "Sesame", MessageBoxButton buttons = MessageBoxButton.OK,
-        MessageBoxImage image = MessageBoxImage.Information, MessageBoxResult def = MessageBoxResult.None)
+        MessageBoxImage image = MessageBoxImage.Information, MessageBoxResult def = MessageBoxResult.None, string? yes = null, string? no = null)
     {
-        var d = new Dialog(owner, text, caption, buttons, image, def);
+        var d = new Dialog(owner, text, caption, buttons, image, def, yes, no);
         d.ShowDialog();
         return d._result;
     }

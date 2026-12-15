@@ -106,6 +106,9 @@
                         </StackPanel>
                     </Button>
                     <TextBlock x:Name="Working" Style="{StaticResource Caption}" HorizontalAlignment="Center" Margin="0,12,0,0" Visibility="Collapsed" />
+                    <!-- The promise, where everyone sees it first. -->
+                    <Border Height="1" Margin="0,24,0,16" Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
+                    <StackPanel x:Name="TrustRows" />
                 </StackPanel>
             </Border>
         </Grid>
@@ -256,7 +259,7 @@
 
                             <Border Grid.Column="2" Style="{StaticResource Card}" Padding="28,24">
                                 <Grid>
-                                    <ScrollViewer x:Name="Detail" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+                                    <ScrollViewer x:Name="Detail" VerticalScrollBarVisibility="Auto" Visibility="Collapsed" PreviewKeyDown="OnDetailKey">
                                         <StackPanel MaxWidth="560" HorizontalAlignment="Left" Width="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=ScrollViewer}}">
                                             <StackPanel Orientation="Horizontal">
                                                 <Border x:Name="DetailTile" Width="44" Height="44" CornerRadius="11">
@@ -267,6 +270,38 @@
                                                     <TextBlock x:Name="DetailHost" Style="{StaticResource Caption}" />
                                                 </StackPanel>
                                             </StackPanel>
+                                            <!-- What you came for sits first: copy, open, then edit. Editing swaps these for Save / Cancel. -->
+                                            <WrapPanel x:Name="ViewActions" Margin="0,18,0,0">
+                                                <Button x:Name="BigCopyPwd" Style="{StaticResource PrimaryButton}" Click="OnCopyPwd" Margin="0,0,8,8">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <TextBlock Style="{StaticResource Icon}" Text="&#xE8C8;" FontSize="13" Foreground="{DynamicResource OnAccent}" />
+                                                        <TextBlock x:Name="BigCopyPwdLabel" Margin="8,0,0,0" />
+                                                    </StackPanel>
+                                                </Button>
+                                                <Button x:Name="BigCopyUser" Click="OnCopyUser" Margin="0,0,8,8">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <TextBlock Style="{StaticResource Icon}" Text="&#xE77B;" FontSize="13" />
+                                                        <TextBlock x:Name="BigCopyUserLabel" Margin="8,0,0,0" />
+                                                    </StackPanel>
+                                                </Button>
+                                                <Button x:Name="OpenSite" Click="OnOpenSite" Margin="0,0,8,8">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <TextBlock Style="{StaticResource Icon}" Text="&#xE774;" FontSize="13" />
+                                                        <TextBlock x:Name="OpenSiteLabel" Margin="8,0,0,0" />
+                                                    </StackPanel>
+                                                </Button>
+                                                <Button x:Name="EditButton" Click="OnEdit" Margin="0,0,8,8">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <TextBlock Style="{StaticResource Icon}" Text="&#xE70F;" FontSize="13" />
+                                                        <TextBlock x:Name="EditLabel" Margin="8,0,0,0" />
+                                                    </StackPanel>
+                                                </Button>
+                                            </WrapPanel>
+                                            <WrapPanel x:Name="EditActions" Margin="0,18,0,0" Visibility="Collapsed">
+                                                <Button x:Name="SaveButton" Style="{StaticResource PrimaryButton}" Click="OnSave" Margin="0,0,8,8" />
+                                                <Button x:Name="CancelEdit" Click="OnCancelEdit" Margin="0,0,8,8" />
+                                                <TextBlock x:Name="EditKeysHint" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="4,0,0,8" />
+                                            </WrapPanel>
                                             <Border x:Name="IssueRow" Margin="0,16,0,0" CornerRadius="8" Padding="12,8" Background="{DynamicResource SubtleFillColorSecondaryBrush}" Visibility="Collapsed">
                                                 <StackPanel Orientation="Horizontal">
                                                     <TextBlock Style="{StaticResource Icon}" Text="&#xE7BA;" FontSize="13" Foreground="{DynamicResource Caution}" />
@@ -274,8 +309,10 @@
                                                 </StackPanel>
                                             </Border>
 
-                                            <TextBlock x:Name="LTitle" Style="{StaticResource Caption}" Margin="0,20,0,6" />
-                                            <TextBox x:Name="FTitle" Height="34" VerticalContentAlignment="Center" />
+                                            <StackPanel x:Name="TitleRow">
+                                                <TextBlock x:Name="LTitle" Style="{StaticResource Caption}" Margin="0,12,0,6" />
+                                                <TextBox x:Name="FTitle" Height="34" VerticalContentAlignment="Center" />
+                                            </StackPanel>
 
                                             <TextBlock x:Name="LUrl" Style="{StaticResource Caption}" Margin="0,16,0,6" />
                                             <TextBox x:Name="FUrl" Height="34" VerticalContentAlignment="Center" />
@@ -309,17 +346,28 @@
                                             </Grid>
                                             <TextBlock x:Name="PwdMeta" Style="{StaticResource Caption}" Margin="0,6,0,0" />
 
-                                            <TextBlock x:Name="LNotes" Style="{StaticResource Caption}" Margin="0,16,0,6" />
-                                            <TextBox x:Name="FNotes" MinHeight="72" AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top" Padding="10,8" />
+                                            <StackPanel x:Name="NotesRow">
+                                                <TextBlock x:Name="LNotes" Style="{StaticResource Caption}" Margin="0,16,0,6" />
+                                                <TextBox x:Name="FNotes" MinHeight="72" AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top" Padding="10,8" />
+                                            </StackPanel>
 
+                                            <Border x:Name="ProtectedChip" Style="{StaticResource Badge}" HorizontalAlignment="Left" Margin="0,16,0,0" Padding="10,4" Visibility="Collapsed">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE8D7;" FontSize="12" Foreground="{DynamicResource Accent}" />
+                                                    <TextBlock x:Name="ProtectedText" FontSize="12" Margin="8,0,0,0" />
+                                                </StackPanel>
+                                            </Border>
                                             <CheckBox x:Name="FFav" Margin="0,16,0,0" />
                                             <CheckBox x:Name="FCritical" Margin="0,8,0,0" />
                                             <TextBlock x:Name="CriticalHint" Style="{StaticResource Caption}" Margin="28,2,0,0" />
 
-                                            <StackPanel Orientation="Horizontal" Margin="0,24,0,0">
-                                                <Button x:Name="SaveButton" Style="{StaticResource PrimaryButton}" Click="OnSave" />
-                                                <Button x:Name="DeleteButton" Click="OnDelete" Margin="8,0,0,0" />
-                                            </StackPanel>
+                                            <!-- Delete stays apart from Save, in the danger colour. -->
+                                            <Button x:Name="DeleteButton" Click="OnDelete" Margin="0,28,0,0" HorizontalAlignment="Left" Background="Transparent" BorderThickness="0" Padding="8,5">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE74D;" FontSize="13" Foreground="{DynamicResource Critical}" />
+                                                    <TextBlock x:Name="DeleteLabel" Margin="8,0,0,0" Foreground="{DynamicResource Critical}" />
+                                                </StackPanel>
+                                            </Button>
                                         </StackPanel>
                                     </ScrollViewer>
                                     <StackPanel x:Name="NoSelection" HorizontalAlignment="Center" VerticalAlignment="Center">
@@ -483,11 +531,15 @@
         </Grid>
 
         <!-- Toast -->
-        <Border x:Name="Toast" Grid.Row="1" Style="{StaticResource LoaderPill}" VerticalAlignment="Bottom" Margin="0,0,0,28" Visibility="Collapsed"
-                IsHitTestVisible="False">
+        <Border x:Name="Toast" Grid.Row="1" Style="{StaticResource LoaderPill}" VerticalAlignment="Bottom" Margin="0,0,0,28" Visibility="Collapsed">
             <StackPanel Orientation="Horizontal">
                 <TextBlock x:Name="ToastIcon" Style="{StaticResource Icon}" Text="&#xE73E;" FontSize="13" Foreground="{DynamicResource Accent}" />
-                <TextBlock x:Name="ToastText" FontSize="13" Margin="10,0,0,0" VerticalAlignment="Center" MaxWidth="560" TextWrapping="Wrap" />
+                <TextBlock x:Name="ToastText" FontSize="13" Margin="10,0,0,0" VerticalAlignment="Center" MaxWidth="560" TextWrapping="Wrap"
+                           AutomationProperties.LiveSetting="Polite" />
+                <!-- Problems stay until closed, so they can't vanish unread. -->
+                <Button x:Name="ToastClose" Click="OnToastClose" Margin="12,-4,-8,-4" Padding="6" Background="Transparent" BorderThickness="0" Visibility="Collapsed">
+                    <TextBlock Style="{StaticResource Icon}" Text="&#xE711;" FontSize="11" />
+                </Button>
             </StackPanel>
         </Border>
     </Grid>

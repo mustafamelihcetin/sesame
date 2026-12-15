@@ -32,6 +32,11 @@ internal static class Qa
         w.QaSelectFirst();
         await Settle();
         Shot(w, Path.Combine(outDir, "2-vault.png"));
+        w.QaEdit();
+        await Settle();
+        Shot(w, Path.Combine(outDir, "2b-edit.png"));
+        w.QaCancelEdit();
+        await Settle();
         foreach (var (page, n) in new[] { ("health", 3), ("gen", 4), ("security", 5), ("fav", 6) })
         {
             w.QaPage(page);

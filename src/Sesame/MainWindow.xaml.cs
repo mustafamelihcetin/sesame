@@ -112,6 +112,8 @@ public partial class MainWindow : Window, IBridgeHost
 
     internal void QaSelectFirst() { if (List.Items.Count > 0) List.SelectedIndex = 1; }
     internal void QaPage(string key) => ShowPage(key);
+    internal void QaEdit() => OnEdit(this, new RoutedEventArgs());
+    internal void QaCancelEdit() => OnCancelEdit(this, new RoutedEventArgs());
 
     public void Quit()
     {
@@ -158,7 +160,15 @@ public partial class MainWindow : Window, IBridgeHost
         FFav.Content = Loc.T("Favourite", "Sık kullanılan");
         FCritical.Content = Loc.T("Ask for Windows Hello", "Windows Hello sor");
         SaveButton.Content = Loc.T("Save", "Kaydet");
-        DeleteButton.Content = Loc.T("Delete", "Sil");
+        CancelEdit.Content = Loc.T("Cancel", "Vazgeç");
+        EditKeysHint.Text = "Ctrl+S · Esc";
+        DeleteLabel.Text = Loc.T("Delete this login", "Bu kaydı sil");
+        BigCopyPwdLabel.Text = Loc.T("Copy password", "Parolayı kopyala");
+        BigCopyUserLabel.Text = Loc.T("Copy username", "Kullanıcı adını kopyala");
+        OpenSiteLabel.Text = Loc.T("Open website", "Siteyi aç");
+        EditLabel.Text = Loc.T("Edit", "Düzenle");
+        ProtectedText.Text = Loc.T("Protected with Windows Hello", "Windows Hello ile korumalı");
+        System.Windows.Automation.AutomationProperties.SetName(ToastClose, Loc.T("Close message", "Mesajı kapat"));
         MenuCopyPwd.Header = Loc.T("Copy password", "Parolayı kopyala");
         MenuCopyUser.Header = Loc.T("Copy username", "Kullanıcı adını kopyala");
         MenuOpen.Header = Loc.T("Open website", "Siteyi aç");
@@ -221,12 +231,38 @@ public partial class MainWindow : Window, IBridgeHost
         ConfirmRow.Visibility = first ? Visibility.Visible : Visibility.Collapsed;
         HelloButton.Visibility = !first && HelloAllowedNow ? Visibility.Visible : Visibility.Collapsed;
         UnlockButton.Content = first ? Loc.T("Create vault", "Kasayı oluştur") : Loc.T("Unlock", "Kilidi aç");
+        // With Windows Hello on, it is the main way in; the password stays one click away.
+        bool helloFirst = !first && HelloAllowedNow;
+        UnlockButton.Style = (Style)FindResource(helloFirst ? typeof(Button) : "PrimaryButton");
+        HelloButton.Style = (Style)FindResource(helloFirst ? "PrimaryButton" : typeof(Button));
+        FillTrustRows();
         LockError.Visibility = Visibility.Collapsed;
         Working.Visibility = Visibility.Collapsed;
         UnlockButton.IsEnabled = HelloButton.IsEnabled = true;
         LockView.Visibility = Visibility.Visible;
         VaultView.Visibility = SearchHost.Visibility = TitleActions.Visibility = Visibility.Collapsed;
         Master.Focus();
+    }
+
+    private void FillTrustRows()
+    {
+        TrustRows.Children.Clear();
+        foreach (var (glyph, en, tr) in new[]
+        {
+            ("\uE80F", "Stays on this PC", "Bu bilgisayarda kalır"),
+            ("\uE8CD", "Never goes online", "İnternete hiç çıkmaz"),
+            ("\uE72E", "Encrypted with AES-256", "AES-256 ile şifreli"),
+        })
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
+            var icon = new TextBlock { Text = glyph, FontSize = 14, Width = 26, VerticalAlignment = VerticalAlignment.Center };
+            icon.SetResourceReference(TextBlock.FontFamilyProperty, "IconFont");
+            icon.SetResourceReference(TextBlock.ForegroundProperty, "Accent");
+            var text = new TextBlock { Text = Loc.T(en, tr), FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+            text.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+            row.Children.Add(icon); row.Children.Add(text);
+            TrustRows.Children.Add(row);
+        }
     }
 
     private void OnMasterKey(object sender, KeyEventArgs e) { if (e.Key == Key.Enter) OnUnlock(sender, e); }
@@ -303,6 +339,7 @@ public partial class MainWindow : Window, IBridgeHost
     private void Lock()
     {
         if (_vault is null) return;
+        _editing = false;
         _vault.Dispose();
         _vault = null;
         _current = null;
@@ -314,8 +351,8 @@ public partial class MainWindow : Window, IBridgeHost
         ShowLock();
     }
 
-    private void OnLock(object sender, RoutedEventArgs e) => Lock();
-    private void OnLockCmd(object sender, ExecutedRoutedEventArgs e) => Lock();
+    private void OnLock(object sender, RoutedEventArgs e) { if (ConfirmLeave()) Lock(); }
+    private void OnLockCmd(object sender, ExecutedRoutedEventArgs e) { if (ConfirmLeave()) Lock(); }
 
     private void OnSessionSwitch(object? sender, SessionSwitchEventArgs e)
     {
@@ -350,8 +387,8 @@ public partial class MainWindow : Window, IBridgeHost
         int score = total == 0 ? 100 : (int)Math.Round(100.0 * (total - bad) / total);
 
         BuildNav(bad);
-        MiniRing.Value = score; MiniRing.Target = score;
-        RailVerdict.Text = bad == 0 ? Loc.T("All good", "Her şey yolunda") : Loc.T($"{bad} to fix", $"{bad} düzeltilecek");
+        MiniRing.Value = score; MiniRing.Target = score; MiniRing.Gentle = true;
+        RailVerdict.Text = bad == 0 ? Loc.T("All good", "Her şey yolunda") : Loc.T($"{bad} to improve", $"{bad} iyileştirme");
         BackupLabel.Text = Loc.T("Back up", "Yedekle");
         BackupWhen.Text = _settings.LastBackup is { } lb ? Loc.T($"Last: {lb.LocalDateTime:d}", $"Son: {lb.LocalDateTime:d}") : Loc.T("Not backed up yet", "Henüz yedek yok");
         BackupWhen.SetResourceReference(TextBlock.ForegroundProperty, _settings.LastBackup is null ? "Caution" : "TextFillColorSecondaryBrush");
@@ -375,6 +412,7 @@ public partial class MainWindow : Window, IBridgeHost
         VaultHeader.Text = _favOnly ? Loc.T("Favourites", "Sık kullanılanlar") : Loc.T("Vault", "Kasa");
         int n = _favOnly ? _vault.Entries.Count(e => e.Favorite) : _vault.Entries.Count;
         VaultSummary.Text = q.Length > 0 ? Loc.T($"{rows.Count} of {n} match", $"{n} kayıttan {rows.Count} eşleşme")
+                          : _favOnly ? Loc.T($"{n} favourites", $"{n} sık kullanılan")
                           : Loc.T($"{n} logins, encrypted on this PC", $"{n} kayıt, bu bilgisayarda şifreli");
         (EmptyGlyph.Text, EmptyText.Text) = _vault.Entries.Count == 0
             ? ("\uE8D7", Loc.T("No logins yet.\nAdd one, or import from Chrome.", "Henüz kayıt yok.\nYeni ekle ya da Chrome'dan aktar."))
@@ -412,6 +450,13 @@ public partial class MainWindow : Window, IBridgeHost
     private void OnNavigate(object sender, SelectionChangedEventArgs e)
     {
         if (_building || Nav.SelectedItem is not NavRow r) return;
+        if (r.Key != _page && !ConfirmLeave())
+        {
+            _building = true;
+            Nav.SelectedItem = (Nav.ItemsSource as IEnumerable<NavRow>)?.FirstOrDefault(i => i.Key == _page);
+            _building = false;
+            return;
+        }
         ShowPage(r.Key);
     }
 
@@ -467,10 +512,13 @@ public partial class MainWindow : Window, IBridgeHost
 
     private void OpenEntry(Entry entry)
     {
+        if (!ConfirmLeave()) return;
         Search.Clear();
         ShowPage("vault");
         Refresh(entry);
         List.ScrollIntoView(List.SelectedItem);
+        // "Fix" lands straight in editing, with a fresh strong password ready to save.
+        if (_current == entry) { OnEdit(this, new RoutedEventArgs()); SetPassword(PasswordGenerator.Generate()); ShowPlain(true); }
     }
 
     // ── Generator page ─────────────────────────────────────────────────────
@@ -563,18 +611,103 @@ public partial class MainWindow : Window, IBridgeHost
 
     private void OnFindCmd(object sender, ExecutedRoutedEventArgs e) { if (_vault is not null) { Search.Focus(); Search.SelectAll(); } }
 
+    private bool _editing, _reselecting;
+    private string _snapshot = "";
+
     private void OnSelect(object sender, SelectionChangedEventArgs e)
     {
-        if (List.SelectedItem is Row r) Edit(r.Entry, isNew: false);
+        if (_reselecting || List.SelectedItem is not Row r || r.Entry == _current) return;
+        if (!ConfirmLeave())
+        {
+            // Stay on the login being edited.
+            _reselecting = true;
+            List.SelectedItem = (List.ItemsSource as IEnumerable<Row>)?.FirstOrDefault(x => x.Entry == _current);
+            _reselecting = false;
+            return;
+        }
+        Edit(r.Entry, isNew: false);
     }
 
     private void OnNew(object sender, RoutedEventArgs e)
     {
-        if (_vault is null) return;
-        List.SelectedItem = null;
+        if (_vault is null || !ConfirmLeave()) return;
+        if (_page is not ("vault" or "fav")) ShowPage("vault");
+        _reselecting = true; List.SelectedItem = null; _reselecting = false;
         Edit(new Entry(), isNew: true);
         SetPassword(PasswordGenerator.Generate());
         FTitle.Focus();
+    }
+
+    private string Snapshot() =>
+        string.Join("\u0001", FTitle.Text, FUrl.Text, FUser.Text, FNotes.Text, FFav.IsChecked, FCritical.IsChecked);
+
+    /// <summary>True when the form holds something the user would lose.</summary>
+    private bool IsDirty => _editing && _current is not null &&
+        (_isNew ? (FTitle.Text + FUrl.Text + FUser.Text + FNotes.Text).Trim().Length > 0 : _pwdDirty || Snapshot() != _snapshot);
+
+    /// <summary>Asks before unsaved changes are thrown away. False means "stay here".</summary>
+    private bool ConfirmLeave()
+    {
+        if (!IsDirty) return true;
+        string name = FTitle.Text.Trim().Length > 0 ? FTitle.Text.Trim() : Loc.T("this login", "bu kayıt");
+        var answer = Dialog.Show(this,
+            Loc.T($"Save changes to {name}?\n\nIf you don't, your changes will be lost.", $"{name} değişiklikleri kaydedilsin mi?\n\nKaydetmezsen değişiklikler kaybolur."),
+            "Sesame", MessageBoxButton.YesNoCancel, MessageBoxImage.Question, MessageBoxResult.Yes,
+            yes: Loc.T("Save", "Kaydet"), no: Loc.T("Don't save", "Kaydetme"));
+        if (answer == MessageBoxResult.Cancel) return false;
+        if (answer == MessageBoxResult.Yes) return SaveCurrent();
+        _editing = false;
+        return true;
+    }
+
+    /// <summary>Viewing shows a login as plain text with Copy first; editing turns the fields into inputs.</summary>
+    private void SetMode(bool editing)
+    {
+        _editing = editing;
+        foreach (var tb in new[] { FTitle, FUrl, FUser, FNotes, FPwdPlain })
+        {
+            tb.IsReadOnly = !editing;
+            if (editing) { tb.ClearValue(Control.BackgroundProperty); tb.ClearValue(Control.BorderThicknessProperty); }
+            else { tb.Background = Brushes.Transparent; tb.BorderThickness = new Thickness(0); }
+        }
+        FPwd.IsHitTestVisible = FPwd.Focusable = editing;
+        if (editing) { FPwd.ClearValue(Control.BackgroundProperty); FPwd.ClearValue(Control.BorderThicknessProperty); }
+        else { FPwd.Background = Brushes.Transparent; FPwd.BorderThickness = new Thickness(0); }
+        GenPwd.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
+        // Viewing shows these as facts, not as greyed-out boxes.
+        FFav.Visibility = FCritical.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
+        FCritical.IsEnabled = _helloSupported;
+        ProtectedChip.Visibility = !editing && _current is { Critical: true } ? Visibility.Visible : Visibility.Collapsed;
+        CriticalHint.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
+        TitleRow.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
+        NotesRow.Visibility = editing || FNotes.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ViewActions.Visibility = editing ? Visibility.Collapsed : Visibility.Visible;
+        EditActions.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
+        DeleteButton.Visibility = editing && !_isNew ? Visibility.Visible : Visibility.Collapsed;
+        OpenSite.IsEnabled = OriginMatch.Host(FUrl.Text) is not null;
+        BigCopyUser.IsEnabled = FUser.Text.Length > 0;
+        UpdateSealedHint();
+    }
+
+    private void OnEdit(object sender, RoutedEventArgs e) { SetMode(true); _snapshot = Snapshot(); FUrl.Focus(); }
+
+    private void OnCancelEdit(object sender, RoutedEventArgs e)
+    {
+        _editing = false;
+        if (_isNew || _current is null) { _current = null; ClearDetail(); }
+        else Edit(_current, isNew: false);
+    }
+
+    private void OnDetailKey(object sender, KeyEventArgs e)
+    {
+        if (!_editing) return;
+        if (e.Key == Key.Escape) { OnCancelEdit(sender, e); e.Handled = true; }
+        else if (e.Key == Key.S && Keyboard.Modifiers == ModifierKeys.Control) { SaveCurrent(); e.Handled = true; }
+    }
+
+    private void OnOpenSite(object sender, RoutedEventArgs e)
+    {
+        if (_current is { } c && OriginMatch.Host(c.Url) is not null) SystemChecks.Open(c.Url.Contains("://") ? c.Url : "https://" + c.Url);
     }
 
     private void Edit(Entry e, bool isNew)
@@ -592,7 +725,6 @@ public partial class MainWindow : Window, IBridgeHost
         FUser.Text = e.Username;
         FFav.IsChecked = e.Favorite;
         FCritical.IsChecked = e.Critical;
-        FCritical.IsEnabled = _helloSupported;
         CriticalHint.Text = _helloSupported
             ? Loc.T("For key accounts like email and bank.", "E-posta, banka gibi önemli hesaplar için.")
             : Loc.T("Set up Windows Hello first.", "Önce Windows Hello'yu kur.");
@@ -606,7 +738,8 @@ public partial class MainWindow : Window, IBridgeHost
         IssueText.Text = IssueSentence(issue);
         IssueRow.Visibility = issue == Issue.None ? Visibility.Collapsed : Visibility.Visible;
         ShowPlain(false);
-        DeleteButton.Visibility = isNew ? Visibility.Collapsed : Visibility.Visible;
+        SetMode(isNew);
+        _snapshot = Snapshot();
         ShowPane(Detail);
     }
 
@@ -622,14 +755,16 @@ public partial class MainWindow : Window, IBridgeHost
         ShowPane(null);
     }
 
-    private void OnSave(object sender, RoutedEventArgs e)
+    private void OnSave(object sender, RoutedEventArgs e) => SaveCurrent();
+
+    private bool SaveCurrent()
     {
-        if (_vault is null || _current is null) return;
+        if (_vault is null || _current is null) return false;
         if (FTitle.Text.Trim().Length == 0 && FUrl.Text.Trim().Length == 0)
         {
-            ShowToast(Loc.T("Add a name or website.", "Ad ya da site yaz."), problem: true);
+            ShowToast(Loc.T("Add a name or a website, then save.", "Bir ad ya da site yaz, sonra kaydet."), problem: true);
             FTitle.Focus();
-            return;
+            return false;
         }
         var entry = _current;
         entry.Title = FTitle.Text.Trim().Length > 0 ? FTitle.Text.Trim() : OriginMatch.Host(FUrl.Text) ?? FUrl.Text.Trim();
@@ -641,11 +776,17 @@ public partial class MainWindow : Window, IBridgeHost
         if (_isNew) _vault.Add(entry, pwd ?? "", FNotes.Text);
         else _vault.Update(entry, pwd, FNotes.Text);
         try { _vault.Save(); }
-        catch (Exception ex) { ShowToast(Loc.T("Couldn't save: ", "Kaydedilemedi: ") + ex.Message, 5, problem: true); return; }
+        catch (Exception ex)
+        {
+            ShowToast(Loc.T("Couldn't save. Your changes are still here — try again. ", "Kaydedilemedi. Değişikliklerin duruyor, tekrar dene. ") + ex.Message, problem: true);
+            return false;
+        }
         _isNew = false;
+        _editing = false;
         Analyze();
         Edit(entry, isNew: false);
         ShowToast(Loc.T("Saved", "Kaydedildi"));
+        return true;
     }
 
     private void OnDelete(object sender, RoutedEventArgs e)
@@ -653,10 +794,12 @@ public partial class MainWindow : Window, IBridgeHost
         if (_vault is null || _current is null || _isNew) return;
         var answer = Dialog.Show(this,
             Loc.T($"Delete {_current.Title}?\n\nThis can't be undone.", $"{_current.Title} silinsin mi?\n\nGeri alınamaz."),
-            "Sesame", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+            "Sesame", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No,
+            yes: Loc.T("Delete login", "Kaydı sil"), no: Loc.T("Keep", "Kalsın"));
         if (answer != MessageBoxResult.Yes) return;
         _vault.Remove(_current);
         _vault.Save();
+        _editing = false;
         _current = null;
         ClearDetail();
         Analyze();
@@ -689,9 +832,13 @@ public partial class MainWindow : Window, IBridgeHost
     }
 
     /// <summary>A saved password that hasn't been opened shows as dots, so the field never looks empty.</summary>
-    private void UpdateSealedHint() =>
-        PwdSealed.Visibility = !_isNew && _current is { SealedPassword.Length: > 0 } && FPwd.Password.Length == 0 && FPwd.Visibility == Visibility.Visible
-            ? Visibility.Visible : Visibility.Collapsed;
+    private void UpdateSealedHint()
+    {
+        bool sealedNow = !_isNew && _current is { SealedPassword.Length: > 0 } && FPwd.Password.Length == 0 && FPwd.Visibility == Visibility.Visible;
+        PwdSealed.Visibility = sealedNow ? Visibility.Visible : Visibility.Collapsed;
+        System.Windows.Automation.AutomationProperties.SetName(FPwd,
+            sealedNow ? Loc.T("Password, saved and hidden", "Parola, kayıtlı ve gizli") : Loc.T("Password", "Parola"));
+    }
 
     /// <summary>Critical entries need Windows Hello before their password is opened.</summary>
     private async Task<bool> MayRevealAsync(Entry e) =>
@@ -754,7 +901,7 @@ public partial class MainWindow : Window, IBridgeHost
 
     private void OnCopyUser(object sender, RoutedEventArgs e)
     {
-        if (FUser.Text.Length == 0) return;
+        if (FUser.Text.Length == 0) { ShowToast(Loc.T("This login has no username.", "Bu kayıtta kullanıcı adı yok.")); return; }
         CopiedToast(SecureClipboard.CopySecret(FUser.Text), Loc.T("Username copied", "Kullanıcı adı kopyalandı"));
     }
 
@@ -766,7 +913,8 @@ public partial class MainWindow : Window, IBridgeHost
         var intro = Dialog.Show(this, Loc.T(
             "Import passwords\n\nIn Chrome: chrome://password-manager/settings → Export passwords. Then pick that file.",
             "Parolaları içe aktar\n\nChrome'da: chrome://password-manager/settings → Şifreleri dışa aktar. Sonra o dosyayı seç."),
-            "Sesame", MessageBoxButton.OKCancel, MessageBoxImage.Information, MessageBoxResult.OK);
+            "Sesame", MessageBoxButton.OKCancel, MessageBoxImage.Information, MessageBoxResult.OK,
+            yes: Loc.T("Choose file", "Dosya seç"));
         if (intro != MessageBoxResult.OK) return;
 
         var dlg = new OpenFileDialog { Filter = "CSV (*.csv)|*.csv", Title = Loc.T("Pick the exported file", "Dışa aktarılan dosyayı seç") };
@@ -781,7 +929,8 @@ public partial class MainWindow : Window, IBridgeHost
             var shred = Dialog.Show(this, done + "\n\n" + Loc.T(
                 "The exported file holds your passwords unencrypted. Delete it now?\nAlso clear the passwords saved in Chrome.",
                 "Dışa aktarılan dosyada parolalar şifresiz duruyor. Şimdi silinsin mi?\nChrome'daki kayıtlı parolaları da temizle."),
-                "Sesame", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.Yes);
+                "Sesame", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.Yes,
+                yes: Loc.T("Delete file", "Dosyayı sil"), no: Loc.T("Keep it", "Kalsın"));
             if (shred == MessageBoxResult.Yes)
             {
                 CsvImport.ShredFile(dlg.FileName);
@@ -822,15 +971,15 @@ public partial class MainWindow : Window, IBridgeHost
                 }),
             new(Loc.T("Memory integrity", "Bellek bütünlüğü"),
                 Loc.T("Blocks bad drivers.", "Kötü sürücüleri engeller."),
-                SystemChecks.MemoryIntegrityOn(), Loc.T("Open", "Aç"), () => SystemChecks.Open("windowsdefender://coreisolation")),
+                SystemChecks.MemoryIntegrityOn(), Loc.T("Open setting", "Ayarı aç"), () => SystemChecks.Open("windowsdefender://coreisolation")),
             new(Loc.T("Smart App Control", "Akıllı Uygulama Denetimi"),
                 sac == 1 ? Loc.T("On", "Açık") : sac == 2 ? Loc.T("Windows is evaluating.", "Windows değerlendiriyor.")
                          : Loc.T("Blocks untrusted apps.", "Güvenilmeyen uygulamaları engeller."),
-                sac == 1, Loc.T("Open", "Aç"), () => SystemChecks.Open("windowsdefender://appbrowser")),
+                sac == 1, Loc.T("Open setting", "Ayarı aç"), () => SystemChecks.Open("windowsdefender://appbrowser")),
             new(Loc.T("Standard everyday account", "Günlük hesap standart"),
                 admin ? Loc.T("You're an admin. A standard account stops most malware.", "Yönetici hesabındasın. Standart hesap çoğu zararlıyı durdurur.")
                       : Loc.T("Good.", "İyi."),
-                !admin, Loc.T("Open", "Aç"), () => SystemChecks.Open("ms-settings:otherusers")),
+                !admin, Loc.T("Manage accounts", "Hesapları yönet"), () => SystemChecks.Open("ms-settings:otherusers")),
             new(Loc.T("Recent backup", "Güncel yedek"),
                 _settings.LastBackup is { } b ? Loc.T($"Last: {b.LocalDateTime:d}", $"Son: {b.LocalDateTime:d}") : Loc.T("None yet.", "Henüz yok."),
                 _settings.LastBackup is { } lb && DateTimeOffset.UtcNow - lb < TimeSpan.FromDays(30), Loc.T("Back up", "Yedekle"), () => OnBackup(this, new RoutedEventArgs())),
@@ -943,7 +1092,8 @@ public partial class MainWindow : Window, IBridgeHost
         bool yes = Dialog.Show(this,
             update ? Loc.T($"Update password for {host}{who}?", $"{host}{who} parolası güncellensin mi?")
                    : Loc.T($"Save login for {host}{who}?", $"{host}{who} kaydedilsin mi?"),
-            "Sesame", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.Yes) == MessageBoxResult.Yes;
+            "Sesame", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.Yes,
+            yes: update ? Loc.T("Update", "Güncelle") : Loc.T("Save", "Kaydet"), no: Loc.T("Don't save", "Kaydetme")) == MessageBoxResult.Yes;
         return Task.FromResult(yes);
     }
 
@@ -957,12 +1107,15 @@ public partial class MainWindow : Window, IBridgeHost
         bool yes = Dialog.Show(this, Loc.T(
             "Connect the Chrome extension?\n\nOnly say yes if you just added it.",
             "Chrome eklentisi bağlansın mı?\n\nYalnızca az önce sen eklediysen evet de."),
-            "Sesame", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+            "Sesame", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No,
+            yes: Loc.T("Connect", "Bağla"), no: Loc.T("Don't connect", "Bağlama")) == MessageBoxResult.Yes;
         if (yes) { _settings.TrustedOrigins.Add(origin); _settings.Save(Dir); }
         return yes;
     }).Task;
 
     // ── Helpers ────────────────────────────────────────────────────────────
+
+    private void OnToastClose(object sender, RoutedEventArgs e) { _toastTimer.Stop(); Toast.Visibility = Visibility.Collapsed; }
 
     private void CopiedToast(bool ok, string done)
     {
@@ -976,7 +1129,13 @@ public partial class MainWindow : Window, IBridgeHost
         ToastIcon.Text = problem ? "" : "";
         ToastIcon.SetResourceReference(TextBlock.ForegroundProperty, problem ? "Caution" : "Accent");
         Toast.Visibility = Visibility.Visible;
+        ToastClose.Visibility = problem ? Visibility.Visible : Visibility.Collapsed;
+        System.Windows.Automation.AutomationProperties.SetLiveSetting(ToastText,
+            problem ? System.Windows.Automation.AutomationLiveSetting.Assertive : System.Windows.Automation.AutomationLiveSetting.Polite);
+        System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(ToastText)?
+            .RaiseAutomationEvent(System.Windows.Automation.Peers.AutomationEvents.LiveRegionChanged);
         _toastTimer.Stop();
+        if (problem) return; // stays until closed
         _toastTimer.Interval = TimeSpan.FromSeconds(seconds);
         _toastTimer.Start();
     }
@@ -1010,6 +1169,8 @@ public partial class MainWindow : Window, IBridgeHost
         public string Initial => Entry.Title.Length > 0 ? char.ToUpper(Entry.Title[0]).ToString() : "•";
         public Visibility FavoriteVisibility => Entry.Favorite ? Visibility.Visible : Visibility.Collapsed;
         public string FixLabel => Loc.T("Fix", "Düzelt");
+        // Screen readers read list items through ToString.
+        public override string ToString() => string.Join(", ", new[] { Title, Subtitle, IssueSentence(issue, hint: false), Entry.Favorite ? Loc.T("favourite", "sık kullanılan") : "" }.Where(x => x.Length > 0));
 
         // A calm, steady colour per site (from its name), so logins are easy to tell apart at a glance.
         private static readonly double[] Hues = [174, 200, 222, 262, 320, 350, 18, 36, 140, 96];
@@ -1038,6 +1199,7 @@ public partial class MainWindow : Window, IBridgeHost
         public bool Narrow { get; set; }
         public Visibility AlertVisibility => alert ? Visibility.Visible : Visibility.Collapsed;
         public Visibility LabelVisibility => Narrow ? Visibility.Collapsed : Visibility.Visible;
+        public override string ToString() => Status.Length > 0 ? $"{Label}, {Status}" : Label;
     }
 
     private sealed class CheckRow(string title, string detail, bool ok, string? fixLabel = null, Action? fix = null)

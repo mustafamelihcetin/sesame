@@ -36,6 +36,9 @@ public sealed class HealthRing : FrameworkElement
     }
     public string Caption { get; set; } = "";
 
+    /// <summary>Calm mode for always-visible places (the rail): low scores show in amber, never red.</summary>
+    public bool Gentle { get; set; }
+
     /// <summary>The score the ring is heading for. While the number counts up, the colour is already the final one,
     /// so a good score never flashes red on its way.</summary>
     public double? Target { get; set; }
@@ -53,7 +56,9 @@ public sealed class HealthRing : FrameworkElement
         var c = new Point(ActualWidth / 2, ActualHeight / 2);
         double r = size / 2 - stroke / 2 - 1;
         var track = (TryFindResource("SubtleFillColorSecondaryBrush") as Brush) ?? Brushes.Gray;
-        var brush = (TryFindResource(ToneKey(Target ?? Value)) as Brush) ?? Brushes.Orange;
+        string tone = ToneKey(Target ?? Value);
+        if (Gentle && tone == "Critical") tone = "Caution";
+        var brush = (TryFindResource(tone) as Brush) ?? Brushes.Orange;
         var text = (TryFindResource("TextFillColorPrimaryBrush") as Brush) ?? Brushes.White;
         var sub = (TryFindResource("TextFillColorSecondaryBrush") as Brush) ?? Brushes.Gray;
 
