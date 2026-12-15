@@ -41,8 +41,13 @@ public partial class MainWindow : Window, IBridgeHost
     private bool HelloAllowedNow => HelloEnabled && _helloSupported && DateTimeOffset.UtcNow - _settings.LastPasswordUnlock < Hello.PasswordEvery;
     private IntPtr Hwnd => new WindowInteropHelper(this).Handle;
 
-    public MainWindow()
+    private readonly bool _qa;
+
+    public MainWindow() : this(qa: false) { }
+
+    internal MainWindow(bool qa)
     {
+        _qa = qa;
         InitializeComponent();
         ApplyText();
 
@@ -57,6 +62,7 @@ public partial class MainWindow : Window, IBridgeHost
         SourceInitialized += (_, _) =>
         {
             if (!allowCapture) SetWindowDisplayAffinity(Hwnd, WdaExcludeFromCapture);
+            if (_qa) return;
             RegisterHotKey(Hwnd, HotKeyId, ModControl | ModAlt | ModNoRepeat, (uint)KeyInterop.VirtualKeyFromKey(Key.P));
             HwndSource.FromHwnd(Hwnd).AddHook(WndProc);
         };
@@ -64,9 +70,10 @@ public partial class MainWindow : Window, IBridgeHost
         {
             _helloSupported = await Hello.IsSupportedAsync();
             ShowLock();
-            if (HelloAllowedNow) OnHelloUnlock(this, new RoutedEventArgs());
+            if (HelloAllowedNow && !_qa) OnHelloUnlock(this, new RoutedEventArgs());
         };
 
+        if (qa) return; // design screenshots: no tray, no browser bridge, no hotkey, no auto Hello
         try { Pipe.Register(Dir); ExtensionFiles.Extract(ExtensionDir); } catch { /* the app works without the browser bridge */ }
         var bridge = new BridgeService(this);
         _pipe = new PipeServer(req => Dispatcher.InvokeAsync(() => bridge.HandleAsync(req)).Task.Unwrap(), TrustOriginAsync);
@@ -86,6 +93,25 @@ public partial class MainWindow : Window, IBridgeHost
     {
         if (SecureClipboard.CopySecret(PasswordGenerator.Generate())) _tray?.Notify(Loc.T("New password copied — clears in 20 s", "Yeni parola kopyalandı — 20 sn sonra silinir"));
     }
+
+    internal Vault QaOpenOrCreate(string password, Action<Vault> seed)
+    {
+        Vault v;
+        if (FirstRun)
+        {
+            Directory.CreateDirectory(Dir);
+            var key = KeyFile.Generate();
+            KeyFile.Write(KeyPath, key);
+            v = Vault.Create(VaultPath, password, key);
+            seed(v);
+        }
+        else v = Vault.Open(VaultPath, password, KeyFile.Read(KeyPath));
+        Opened(v);
+        return v;
+    }
+
+    internal void QaSelectFirst() { if (List.Items.Count > 0) List.SelectedIndex = 1; }
+    internal void QaPage(string key) => ShowPage(key);
 
     public void Quit()
     {
@@ -120,7 +146,6 @@ public partial class MainWindow : Window, IBridgeHost
     {
         SearchHint.Text = Loc.T("Search sites and usernames", "Site veya kullanıcı adı ara");
         ImportLabel.Text = Loc.T("Import", "İçe aktar");
-        SecurityLabel.Text = Loc.T("Security", "Güvenlik");
         BackupLabel.Text = Loc.T("Back up", "Yedekle");
         LockLabel.Text = Loc.T("Lock", "Kilitle");
         NewLabel.Text = Loc.T("New", "Yeni");
@@ -138,6 +163,16 @@ public partial class MainWindow : Window, IBridgeHost
         MenuCopyUser.Header = Loc.T("Copy username", "Kullanıcı adını kopyala");
         MenuOpen.Header = Loc.T("Open website", "Siteyi aç");
         MenuDelete.Header = Loc.T("Delete", "Sil");
+        GenHeader.Text = Loc.T("Generator", "Parola üretici");
+        GenSummary.Text = Loc.T("A fresh, strong password whenever you need one.", "Gerektiğinde güçlü, yeni bir parola.");
+        GenCopyLabel.Text = Loc.T("Copy", "Kopyala");
+        GenNewLabel.Text = Loc.T("New", "Yenile");
+        GenLengthLabel.Text = Loc.T("Length", "Uzunluk");
+        GenSymbols.Content = Loc.T("Include symbols (!@#…)", "Simge ekle (!@#…)");
+        HealthHeader.Text = Loc.T("Health", "Sağlık");
+        HealthEmptyText.Text = Loc.T("All passwords look good.", "Bütün parolalar iyi görünüyor.");
+        VaultHeader.Text = Loc.T("Vault", "Kasa");
+        RailLabel.Text = Loc.T("Password health", "Parola sağlığı");
         NoSelectionText.Text = Loc.T("Pick a login, or add a new one.\nCtrl+Alt+P opens Sesame anywhere.",
                                      "Bir kayıt seç ya da yeni ekle.\nCtrl+Alt+P her yerden açar.");
 
@@ -152,7 +187,6 @@ public partial class MainWindow : Window, IBridgeHost
         LNew2.Text = Loc.T("Type it again", "Tekrar yaz");
         ChangePwd.Content = Loc.T("Change password", "Parolayı değiştir");
         SecPcTitle.Text = Loc.T("This PC", "Bu bilgisayar");
-        SecPcText.Text = Loc.T("These keep malware out.", "Bunlar zararlı yazılımı dışarıda tutar.");
         FamilyHeader.Text = Loc.T("Also by Malthen", "Malthen'den");
         KestrelText.Text = Loc.T("Keeps your PC clean and fast", "Bilgisayarını temiz ve hızlı tutar");
         ExtFolder.Content = Loc.T("Open folder", "Klasörü aç");
@@ -302,7 +336,9 @@ public partial class MainWindow : Window, IBridgeHost
         LockView.Visibility = Visibility.Collapsed;
         VaultView.Visibility = SearchHost.Visibility = TitleActions.Visibility = Visibility.Visible;
         ClearDetail();
+        _page = "vault"; _favOnly = false;
         Analyze();
+        ShowPage("vault");
         Search.Focus();
     }
 
@@ -310,39 +346,153 @@ public partial class MainWindow : Window, IBridgeHost
     {
         if (_vault is null) return;
         _health = Health.Analyze(_vault);
-        int sel = Math.Max(0, Filter.SelectedIndex);
-        Filter.ItemsSource = new[]
-        {
-            Loc.T($"All ({_vault.Entries.Count})", $"Tümü ({_vault.Entries.Count})"),
-            Loc.T($"Weak ({_health.Count(Issue.Weak)})", $"Zayıf ({_health.Count(Issue.Weak)})"),
-            Loc.T($"Reused ({_health.Count(Issue.Reused)})", $"Tekrar kullanılan ({_health.Count(Issue.Reused)})"),
-            Loc.T($"Older than a year ({_health.Count(Issue.Old)})", $"1 yıldan eski ({_health.Count(Issue.Old)})"),
-        };
-        Filter.SelectedIndex = sel;
+        int total = _vault.Entries.Count, bad = _health.Issues.Values.Count(i => i != Issue.None);
+        int score = total == 0 ? 100 : (int)Math.Round(100.0 * (total - bad) / total);
+
+        BuildNav(bad);
+        MiniRing.Value = score; MiniRing.Target = score;
+        RailVerdict.Text = bad == 0 ? Loc.T("All good", "Her şey yolunda") : Loc.T($"{bad} to fix", $"{bad} düzeltilecek");
+        BackupLabel.Text = Loc.T("Back up", "Yedekle");
+        BackupWhen.Text = _settings.LastBackup is { } lb ? Loc.T($"Last: {lb.LocalDateTime:d}", $"Son: {lb.LocalDateTime:d}") : Loc.T("Not backed up yet", "Henüz yedek yok");
+        BackupWhen.SetResourceReference(TextBlock.ForegroundProperty, _settings.LastBackup is null ? "Caution" : "TextFillColorSecondaryBrush");
+
+        FillHealth(score);
         Refresh(_current);
     }
-
-    private void OnFilter(object sender, SelectionChangedEventArgs e) => Refresh(_current);
 
     private void Refresh(Entry? select = null)
     {
         if (_vault is null) return;
         string q = Search.Text.Trim();
-        Issue want = Filter.SelectedIndex switch { 1 => Issue.Weak, 2 => Issue.Reused, 3 => Issue.Old, _ => Issue.None };
         var rows = _vault.Entries
             .Where(e => q.Length == 0 || e.Title.Contains(q, StringComparison.CurrentCultureIgnoreCase)
                      || e.Url.Contains(q, StringComparison.OrdinalIgnoreCase) || e.Username.Contains(q, StringComparison.CurrentCultureIgnoreCase))
-            .Where(e => want == Issue.None || _health?.Of(e).HasFlag(want) == true)
+            .Where(e => !_favOnly || e.Favorite)
             .OrderByDescending(e => e.Favorite).ThenBy(e => e.Title, StringComparer.CurrentCultureIgnoreCase)
             .Select(e => new Row(e, _health?.Of(e) ?? Issue.None)).ToList();
         List.ItemsSource = rows;
         SearchHint.Visibility = Search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        EmptyText.Text = _vault.Entries.Count == 0
-            ? Loc.T("No logins yet.\nAdd one, or import from Chrome.", "Henüz kayıt yok.\nYeni ekle ya da Chrome'dan aktar.")
-            : want != Issue.None && q.Length == 0 ? Loc.T("All good.", "Sorun yok.") : Loc.T("Nothing matches.", "Eşleşen kayıt yok.");
-        EmptyText.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        VaultHeader.Text = _favOnly ? Loc.T("Favourites", "Sık kullanılanlar") : Loc.T("Vault", "Kasa");
+        int n = _favOnly ? _vault.Entries.Count(e => e.Favorite) : _vault.Entries.Count;
+        VaultSummary.Text = q.Length > 0 ? Loc.T($"{rows.Count} of {n} match", $"{n} kayıttan {rows.Count} eşleşme")
+                          : Loc.T($"{n} logins, encrypted on this PC", $"{n} kayıt, bu bilgisayarda şifreli");
+        (EmptyGlyph.Text, EmptyText.Text) = _vault.Entries.Count == 0
+            ? ("\uE8D7", Loc.T("No logins yet.\nAdd one, or import from Chrome.", "Henüz kayıt yok.\nYeni ekle ya da Chrome'dan aktar."))
+            : _favOnly && q.Length == 0 ? ("\uE734", Loc.T("No favourites yet.\nRight-click a login to add it.", "Henüz sık kullanılan yok.\nEklemek için kayda sağ tıkla."))
+            : ("\uE721", Loc.T("Nothing matches.", "Eşleşen kayıt yok."));
+        EmptyState.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (select is not null) List.SelectedItem = rows.FirstOrDefault(r => r.Entry == select);
     }
+
+    // ── Navigation ─────────────────────────────────────────────────────────
+
+    private bool _favOnly;
+    private string _page = "vault";
+    private bool _building;
+
+    private void BuildNav(int issues)
+    {
+        if (_vault is null) return;
+        _building = true;
+        var items = new List<NavRow>
+        {
+            new("vault", "\uE8F1", Loc.T("Vault", "Kasa"), _vault.Entries.Count.ToString()),
+            new("fav", "\uE734", Loc.T("Favourites", "Sık kullanılanlar"), _vault.Entries.Count(e => e.Favorite) is int f && f > 0 ? f.ToString() : ""),
+            new("health", "\uE95E", Loc.T("Health", "Sağlık"), issues > 0 ? issues.ToString() : "", issues > 0),
+            new("gen", "\uE895", Loc.T("Generator", "Parola üretici"), ""),
+            new("security", "\uEA18", Loc.T("Security", "Güvenlik"), ""),
+        };
+        bool narrow = RailColumn.Width.Value < 100;
+        foreach (var i in items) i.Narrow = narrow;
+        Nav.ItemsSource = items;
+        Nav.SelectedItem = items.First(i => i.Key == _page);
+        _building = false;
+    }
+
+    private void OnNavigate(object sender, SelectionChangedEventArgs e)
+    {
+        if (_building || Nav.SelectedItem is not NavRow r) return;
+        ShowPage(r.Key);
+    }
+
+    private void ShowPage(string key)
+    {
+        _page = key;
+        bool vault = key is "vault" or "fav";
+        VaultPage.Visibility = vault ? Visibility.Visible : Visibility.Collapsed;
+        HealthPage.Visibility = key == "health" ? Visibility.Visible : Visibility.Collapsed;
+        GenPage.Visibility = key == "gen" ? Visibility.Visible : Visibility.Collapsed;
+        SecurityView.Visibility = key == "security" ? Visibility.Visible : Visibility.Collapsed;
+        if (vault && _favOnly != (key == "fav")) { _favOnly = key == "fav"; Refresh(_current); }
+        if (key == "security") FillSecurity();
+        if (key == "gen" && GenOutput.Text.Length == 0) NewGenerated();
+        if (Nav.SelectedItem is not NavRow { } sel || sel.Key != key)
+            Nav.SelectedItem = (Nav.ItemsSource as IEnumerable<NavRow>)?.FirstOrDefault(i => i.Key == key);
+    }
+
+    private void OnRailCard(object sender, RoutedEventArgs e) => ShowPage("health");
+
+    // ── Health page ────────────────────────────────────────────────────────
+
+    private void FillHealth(int score)
+    {
+        if (_vault is null || _health is null) return;
+        BigRing.Value = score; BigRing.Target = score;
+        int weak = _health.Count(Issue.Weak), reused = _health.Count(Issue.Reused), old = _health.Count(Issue.Old);
+        HealthStats.Set(
+        [
+            new("\uE8D7", _vault.Entries.Count.ToString(), Loc.T("Logins", "Kayıt"), Tone.Accent),
+            new("\uE7BA", weak.ToString(), Loc.T("Weak", "Zayıf"), Tone.Caution),
+            new("\uE8C8", reused.ToString(), Loc.T("Reused", "Tekrar kullanılan"), Tone.Caution),
+            new("\uE823", old.ToString(), Loc.T("Over a year old", "1 yıldan eski"), Tone.Caution),
+        ]);
+        var rows = _vault.Entries.Where(e => _health.Of(e) != Issue.None)
+            .OrderByDescending(e => (int)_health.Of(e)).ThenBy(e => e.Title, StringComparer.CurrentCultureIgnoreCase)
+            .Select(e => new Row(e, _health.Of(e))).ToList();
+        HealthList.ItemsSource = rows;
+        HealthEmpty.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        HealthSummary.Text = rows.Count == 0
+            ? Loc.T("Every password is strong, unique and fresh.", "Bütün parolalar güçlü, tek ve güncel.")
+            : Loc.T($"{rows.Count} passwords are worth changing. Open one, make a new password, then change it on the site too.",
+                    $"{rows.Count} parolayı değiştirmek iyi olur. Birini aç, yeni parola üret, sonra sitede de değiştir.");
+    }
+
+    private void OnHealthFix(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is Row r) OpenEntry(r.Entry);
+    }
+
+    private void OnHealthOpen(object sender, MouseButtonEventArgs e) { if (HealthList.SelectedItem is Row r) OpenEntry(r.Entry); }
+    private void OnHealthKey(object sender, KeyEventArgs e) { if (e.Key == Key.Enter && HealthList.SelectedItem is Row r) OpenEntry(r.Entry); }
+
+    private void OpenEntry(Entry entry)
+    {
+        Search.Clear();
+        ShowPage("vault");
+        Refresh(entry);
+        List.ScrollIntoView(List.SelectedItem);
+    }
+
+    // ── Generator page ─────────────────────────────────────────────────────
+
+    private void NewGenerated()
+    {
+        int len = (int)GenLength.Value;
+        bool sym = GenSymbols.IsChecked == true;
+        GenOutput.Text = PasswordGenerator.Generate(len, sym);
+        GenLengthValue.Text = len.ToString();
+        double bits = len * Math.Log2(sym ? 79 : 56);
+        GenStrength.Text = bits >= 128 ? Loc.T("Very strong", "Çok güçlü") : bits >= 90 ? Loc.T("Strong", "Güçlü") : Loc.T("Good", "İyi");
+        double f = Math.Clamp(bits / 160, 0.08, 1);
+        GenFill.Width = new GridLength(f, GridUnitType.Star);
+        GenRest.Width = new GridLength(1 - f, GridUnitType.Star);
+        GenBar.SetResourceReference(Border.BackgroundProperty, bits >= 90 ? "Success" : "Accent");
+    }
+
+    private void OnGenOptions(object sender, RoutedEventArgs e) { if (IsLoaded) NewGenerated(); }
+    private void OnGenNew(object sender, RoutedEventArgs e) => NewGenerated();
+    private void OnGenCopy(object sender, RoutedEventArgs e) =>
+        CopiedToast(SecureClipboard.CopySecret(GenOutput.Text), Loc.T("Copied — clears in 20 s", "Kopyalandı — 20 sn sonra silinir"));
 
     private void OnSearch(object sender, TextChangedEventArgs e) => Refresh(_current);
 
@@ -358,16 +508,17 @@ public partial class MainWindow : Window, IBridgeHost
         if (e.Key == Key.Enter && List.SelectedItem is Row r) { CopyPassword(r.Entry); e.Handled = true; }
     }
 
-    /// <summary>Narrow windows: the title-bar buttons keep their icons and tooltips, the words go.</summary>
+    /// <summary>Narrow windows: the rail folds to icons and the list gets narrower, like Kestrel.</summary>
     private void OnSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        var v = ActualWidth < 1060 ? Visibility.Collapsed : Visibility.Visible;
-        foreach (var (label, button) in new[] { (ImportLabel, ImportButton), (SecurityLabel, SecurityButton), (BackupLabel, BackupButton), (LockLabel, LockButton) })
-        {
-            label.Visibility = v;
-            ToolTipService.SetToolTip(button, v == Visibility.Collapsed ? label.Text : null);
-            System.Windows.Automation.AutomationProperties.SetName(button, label.Text);
-        }
+        bool narrow = ActualWidth < 1000;
+        RailColumn.Width = new GridLength(narrow ? 56 : 220);
+        ListColumn.Width = new GridLength(ActualWidth < 860 ? 260 : 340);
+        LockLabel.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+        ToolTipService.SetToolTip(LockButton, LockLabel.Text);
+        System.Windows.Automation.AutomationProperties.SetName(LockButton, LockLabel.Text);
+        RailCard.Visibility = BackupButton.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+        if (_vault is not null && Nav.ItemsSource is IEnumerable<NavRow> items && items.First().Narrow != narrow) BuildNav(_health?.Issues.Values.Count(i => i != Issue.None) ?? 0);
     }
 
     private void OnListRightDown(object sender, MouseButtonEventArgs e)
@@ -431,6 +582,11 @@ public partial class MainWindow : Window, IBridgeHost
         _current = e;
         _isNew = isNew;
         DetailHeading.Text = isNew ? Loc.T("New login", "Yeni kayıt") : e.Title;
+        DetailHost.Text = isNew ? "" : OriginMatch.Host(e.Url) ?? e.Username;
+        var tile = new Row(e, Issue.None);
+        DetailTile.Background = tile.TileBrush;
+        DetailInitial.Text = isNew ? "+" : tile.Initial;
+        DetailInitial.Foreground = tile.InitialBrush;
         FTitle.Text = e.Title;
         FUrl.Text = e.Url;
         FUser.Text = e.Username;
@@ -443,6 +599,7 @@ public partial class MainWindow : Window, IBridgeHost
         // The password stays sealed until it is shown or copied.
         SetPassword("");
         _pwdDirty = false;
+        UpdateSealedHint();
         FNotes.Text = isNew || _vault is null ? "" : _vault.RevealNotes(e);
         PwdMeta.Text = isNew ? "" : Loc.T($"Last changed {e.PasswordChanged.LocalDateTime:d}", $"Son değişiklik {e.PasswordChanged.LocalDateTime:d}");
         var issue = isNew ? Issue.None : _health?.Of(e) ?? Issue.None;
@@ -456,7 +613,6 @@ public partial class MainWindow : Window, IBridgeHost
     private void ShowPane(UIElement? pane)
     {
         Detail.Visibility = pane == Detail ? Visibility.Visible : Visibility.Collapsed;
-        SecurityView.Visibility = pane == SecurityView ? Visibility.Visible : Visibility.Collapsed;
         NoSelection.Visibility = pane is null ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -507,13 +663,15 @@ public partial class MainWindow : Window, IBridgeHost
         ShowToast(Loc.T("Deleted", "Silindi"));
     }
 
-    private static string IssueSentence(Issue i)
+    private static string IssueSentence(Issue i) => IssueSentence(i, hint: true);
+
+    private static string IssueSentence(Issue i, bool hint)
     {
         var parts = new List<string>();
         if (i.HasFlag(Issue.Weak)) parts.Add(Loc.T("Weak", "Zayıf"));
         if (i.HasFlag(Issue.Reused)) parts.Add(Loc.T("Used elsewhere too", "Başka yerde de kullanılıyor"));
         if (i.HasFlag(Issue.Old)) parts.Add(Loc.T("Over a year old", "1 yıldan eski"));
-        return parts.Count == 0 ? "" : string.Join(" · ", parts) + Loc.T(" — worth changing", " — değiştirmek iyi olur");
+        return parts.Count == 0 ? "" : string.Join(" · ", parts) + (hint ? Loc.T(" — worth changing", " — değiştirmek iyi olur") : "");
     }
 
     // ── Password field ─────────────────────────────────────────────────────
@@ -527,7 +685,13 @@ public partial class MainWindow : Window, IBridgeHost
         FPwdPlain.Text = value;
         _syncingPwd = false;
         _pwdDirty = value.Length > 0;
+        UpdateSealedHint();
     }
+
+    /// <summary>A saved password that hasn't been opened shows as dots, so the field never looks empty.</summary>
+    private void UpdateSealedHint() =>
+        PwdSealed.Visibility = !_isNew && _current is { SealedPassword.Length: > 0 } && FPwd.Password.Length == 0 && FPwd.Visibility == Visibility.Visible
+            ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>Critical entries need Windows Hello before their password is opened.</summary>
     private async Task<bool> MayRevealAsync(Entry e) =>
@@ -538,6 +702,7 @@ public partial class MainWindow : Window, IBridgeHost
         if (_syncingPwd) return;
         _syncingPwd = true; FPwdPlain.Text = FPwd.Password; _syncingPwd = false;
         _pwdDirty = true;
+        UpdateSealedHint();
     }
 
     private void OnPwdPlainChanged(object sender, TextChangedEventArgs e)
@@ -564,6 +729,7 @@ public partial class MainWindow : Window, IBridgeHost
         FPwdPlain.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         FPwd.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
         ShowIcon.Text = show ? "" : "";
+        UpdateSealedHint();
     }
 
     private void OnGenerate(object sender, RoutedEventArgs e)
@@ -627,14 +793,6 @@ public partial class MainWindow : Window, IBridgeHost
 
     // ── Security panel ─────────────────────────────────────────────────────
 
-    private void OnSecurity(object sender, RoutedEventArgs e)
-    {
-        List.SelectedItem = null;
-        _current = null;
-        FillSecurity();
-        ShowPane(SecurityView);
-    }
-
     private void FillSecurity()
     {
         SecHelloText.Text = !_helloSupported
@@ -655,8 +813,6 @@ public partial class MainWindow : Window, IBridgeHost
         int sac = SystemChecks.SmartAppControl();
         var checks = new List<CheckRow>
         {
-            new(Loc.T("Windows Hello for Sesame", "Sesame için Windows Hello"),
-                HelloEnabled ? Loc.T("On", "Açık") : Loc.T("Off", "Kapalı"), HelloEnabled),
             new(Loc.T("Sesame is blocked from the internet", "Sesame'in internete çıkışı engelli"),
                 Loc.T("Nothing can leave, even by mistake.", "Hiçbir veri dışarı çıkamaz."),
                 SystemChecks.FirewallRuleExists(), Loc.T("Add rule", "Kuralı ekle"), () =>
@@ -756,6 +912,7 @@ public partial class MainWindow : Window, IBridgeHost
             File.Copy(KeyPath, Path.Combine(target, "vault.skey"), overwrite: true);
             _settings.LastBackup = DateTimeOffset.UtcNow;
             _settings.Save(Dir);
+            Analyze();
             ShowToast(Loc.T("Backed up. Keep it safe.", "Yedeklendi. Güvenli yerde sakla."), 4);
         }
         catch (Exception ex) { ShowToast(Loc.T("Backup failed: ", "Yedeklenemedi: ") + ex.Message, 5, problem: true); }
@@ -852,8 +1009,35 @@ public partial class MainWindow : Window, IBridgeHost
         public string Subtitle => Entry.Username.Length > 0 ? Entry.Username : Entry.Url;
         public string Initial => Entry.Title.Length > 0 ? char.ToUpper(Entry.Title[0]).ToString() : "•";
         public Visibility FavoriteVisibility => Entry.Favorite ? Visibility.Visible : Visibility.Collapsed;
+        public string FixLabel => Loc.T("Fix", "Düzelt");
+
+        // A calm, steady colour per site (from its name), so logins are easy to tell apart at a glance.
+        private static readonly double[] Hues = [174, 200, 222, 262, 320, 350, 18, 36, 140, 96];
+        private double Hue => Hues[(int)((uint)StableHash(OriginMatch.Host(Entry.Url) ?? Entry.Title) % (uint)Hues.Length)];
+        public Brush TileBrush => new SolidColorBrush(Hsl(Hue, 0.45, 0.5, 0x33));
+        public Brush InitialBrush => new SolidColorBrush(Hsl(Hue, 0.55, App.IsLight ? 0.32 : 0.72, 0xFF));
+
+        private static int StableHash(string s) { unchecked { int h = 23; foreach (char c in s.ToLowerInvariant()) h = h * 31 + c; return h; } }
+
+        private static Color Hsl(double h, double s, double l, byte a)
+        {
+            double c = (1 - Math.Abs(2 * l - 1)) * s, x = c * (1 - Math.Abs(h / 60 % 2 - 1)), m = l - c / 2;
+            var (r, g, b) = h < 60 ? (c, x, 0d) : h < 120 ? (x, c, 0d) : h < 180 ? (0d, c, x) : h < 240 ? (0d, x, c) : h < 300 ? (x, 0d, c) : (c, 0d, x);
+            return Color.FromArgb(a, (byte)((r + m) * 255), (byte)((g + m) * 255), (byte)((b + m) * 255));
+        }
         public Visibility IssueVisibility => issue == Issue.None ? Visibility.Collapsed : Visibility.Visible;
-        public string IssueText => IssueSentence(issue);
+        public string IssueText => IssueSentence(issue, hint: false);
+    }
+
+    private sealed class NavRow(string key, string glyph, string label, string status, bool alert = false)
+    {
+        public string Key { get; } = key;
+        public string Glyph { get; } = glyph;
+        public string Label { get; } = label;
+        public string Status { get; } = status;
+        public bool Narrow { get; set; }
+        public Visibility AlertVisibility => alert ? Visibility.Visible : Visibility.Collapsed;
+        public Visibility LabelVisibility => Narrow ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private sealed class CheckRow(string title, string detail, bool ok, string? fixLabel = null, Action? fix = null)

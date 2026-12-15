@@ -1,0 +1,96 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Sesame.Core.Vault;
+
+namespace Sesame;
+
+/// <summary>
+/// Design review without touching the user's screen: renders each page of a throwaway vault to PNGs
+/// from a window parked far off-screen that never takes focus. Only with SESAME_DIR set.
+/// </summary>
+internal static class Qa
+{
+    private const string Password = "qa password for screenshots";
+
+    public static async Task RunAsync(string outDir, bool light)
+    {
+        Directory.CreateDirectory(outDir);
+        var w = new MainWindow(qa: true)
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual, Left = -32000, Top = -32000,
+            ShowActivated = false, ShowInTaskbar = false,
+        };
+        w.Show();
+        await Settle(800);
+        await Settle();
+        Shot(w, Path.Combine(outDir, "1-lock.png"));
+
+        var vault = w.QaOpenOrCreate(Password, Seed);
+        await Settle();
+        w.QaSelectFirst();
+        await Settle();
+        Shot(w, Path.Combine(outDir, "2-vault.png"));
+        foreach (var (page, n) in new[] { ("health", 3), ("gen", 4), ("security", 5), ("fav", 6) })
+        {
+            w.QaPage(page);
+            await Settle(page == "security" ? 1500 : 400);
+            Shot(w, Path.Combine(outDir, $"{n}-{page}.png"));
+        }
+        w.Width = 900; w.QaPage("vault");
+        await Settle();
+        Shot(w, Path.Combine(outDir, "7-narrow.png"));
+        w.Width = 1180; w.LockNow();
+        await Settle();
+        Shot(w, Path.Combine(outDir, "8-locked.png"));
+        w.Quit();
+    }
+
+    private static void Seed(Vault v)
+    {
+        string[][] rows =
+        [
+            ["Gmail", "https://mail.google.com", "ornek@gmail.com", "Kuzey-Ruzgari-47!"],
+            ["Ziraat Bankası", "https://www.ziraatbank.com.tr", "12345678901", "123456"],
+            ["GitHub", "https://github.com", "ornek-dev", "Same-Strong-Pass-99"],
+            ["Netflix", "https://www.netflix.com", "ornek@gmail.com", "Same-Strong-Pass-99"],
+            ["Trendyol", "https://www.trendyol.com", "ornek@gmail.com", "x7#Lq9!vR2@pW5"],
+            ["e-Devlet", "https://www.turkiye.gov.tr", "12345678901", "Mavi.Deniz.Kum.Tas.2024"],
+            ["Spotify", "https://open.spotify.com", "ornek", "spotify1"],
+            ["Amazon", "https://www.amazon.com.tr", "ornek@gmail.com", "Hn4!kP8@zQ1#mW6"],
+        ];
+        foreach (var r in rows)
+        {
+            var e = new Entry { Title = r[0], Url = r[1], Username = r[2], Favorite = r[0] is "Gmail" or "e-Devlet", Critical = r[0] is "Ziraat Bankası" };
+            if (r[0] == "Amazon") e.PasswordChanged = DateTimeOffset.UtcNow.AddYears(-2);
+            v.Add(e, r[3]);
+        }
+        v.Save();
+    }
+
+    private static async Task Settle(int ms = 400)
+    {
+        await Application.Current.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        await Task.Delay(ms);
+    }
+
+    private static void Shot(Window w, string file)
+    {
+        var root = (FrameworkElement)w.Content;
+        var dpi = VisualTreeHelper.GetDpi(root);
+        var bmp = new RenderTargetBitmap((int)(root.ActualWidth * dpi.DpiScaleX), (int)(root.ActualHeight * dpi.DpiScaleY), dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+        var dv = new DrawingVisual();
+        using (var dc = dv.RenderOpen())
+        {
+            // Mica isn't part of the visual tree; paint the base colour behind it like the real window shows.
+            dc.DrawRectangle((Brush)Application.Current.FindResource("SolidBackgroundFillColorBaseBrush"), null, new Rect(0, 0, root.ActualWidth, root.ActualHeight));
+            dc.DrawRectangle(new VisualBrush(root), null, new Rect(0, 0, root.ActualWidth, root.ActualHeight));
+        }
+        bmp.Render(dv);
+        var enc = new PngBitmapEncoder();
+        enc.Frames.Add(BitmapFrame.Create(bmp));
+        using var fs = File.Create(file);
+        enc.Save(fs);
+    }
+}
