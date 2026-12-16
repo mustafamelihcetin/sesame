@@ -32,6 +32,10 @@ internal static class Qa
         w.QaSelectFirst();
         await Settle();
         Shot(w, Path.Combine(outDir, "2-vault.png"));
+        double h = w.Height; w.Height = 1000;
+        await Settle();
+        Shot(w, Path.Combine(outDir, "2c-tall.png"));
+        w.Height = h;
         w.QaEdit();
         await Settle();
         Shot(w, Path.Combine(outDir, "2b-edit.png"));
@@ -85,6 +89,7 @@ internal static class Qa
         }
         var gmail = v.Entries.First(e => e.Title == "Gmail");
         v.Update(gmail, "Eski-Parola-2023!"); v.Update(gmail, "Kuzey-Ruzgari-47!");
+        foreach (var t in v.Entries.Where(e => e.Title is "Gmail" or "Amazon" or "GitHub")) v.SetTotp(t, "JBSWY3DPEHPK3PXP");
         v.Add(new Entry { Title = "Eski forum", Url = "https://forum.example.org", Username = "ornek" }, "x");
         v.Remove(v.Entries.First(e => e.Title == "Eski forum"));
         v.Save();

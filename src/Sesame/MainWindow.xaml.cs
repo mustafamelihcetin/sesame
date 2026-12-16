@@ -208,6 +208,10 @@ public partial class MainWindow : Window, IBridgeHost
         LUser.Text = Loc.T("Username or email", "Kullanıcı adı veya e-posta");
         LPwd.Text = Loc.T("Password", "Parola");
         LNotes.Text = Loc.T("Notes", "Notlar");
+        LTotp.Text = Loc.T("2FA code", "2FA kodu");
+        TotpHint.Text = Loc.T("Paste the setup key or otpauth:// link from the site's 2FA page. Leave empty for none.",
+                              "Sitenin 2FA sayfasındaki kurulum anahtarını ya da otpauth:// bağlantısını yapıştır. Yoksa boş bırak.");
+        Tip(CopyTotp, "Copy 2FA code", "2FA kodunu kopyala");
         FFav.Content = Loc.T("Favourite", "Sık kullanılan");
         FCritical.Content = Loc.T("Ask for Windows Hello", "Windows Hello sor");
         SaveButton.Content = Loc.T("Save", "Kaydet");
@@ -559,6 +563,7 @@ public partial class MainWindow : Window, IBridgeHost
         VaultView.Effect = null;
         Curtain.Visibility = Visibility.Collapsed;
         _vault.Dispose();
+        _totp = null; _totpTimer?.Stop();
         _vault = null;
         _current = null;
         _health = null;
@@ -991,7 +996,7 @@ public partial class MainWindow : Window, IBridgeHost
     }
 
     private string Snapshot() =>
-        string.Join("\u0001", FTitle.Text, FUrl.Text, FUser.Text, FNotes.Text, FFav.IsChecked, FCritical.IsChecked);
+        string.Join("\u0001", FTitle.Text, FUrl.Text, FUser.Text, FNotes.Text, FTotp.Text, FFav.IsChecked, FCritical.IsChecked);
 
     /// <summary>True when the form holds something the user would lose.</summary>
     private bool IsDirty => _editing && _current is not null &&
@@ -1033,6 +1038,10 @@ public partial class MainWindow : Window, IBridgeHost
         CriticalHint.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
         TitleRow.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
         NotesRow.Visibility = editing || FNotes.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        TotpRow.Visibility = editing || _totp is not null ? Visibility.Visible : Visibility.Collapsed;
+        TotpView.Visibility = editing ? Visibility.Collapsed : Visibility.Visible;
+        FTotp.Visibility = TotpHint.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
+        TickTotp();
         ViewActions.Visibility = editing ? Visibility.Collapsed : Visibility.Visible;
         EditActions.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
         DeleteButton.Visibility = editing && !_isNew ? Visibility.Visible : Visibility.Collapsed;
@@ -1087,6 +1096,8 @@ public partial class MainWindow : Window, IBridgeHost
         _pwdDirty = false;
         UpdateSealedHint();
         FNotes.Text = isNew || _vault is null ? "" : _vault.RevealNotes(e);
+        FTotp.Text = isNew || _vault is null ? "" : _vault.RevealTotp(e);
+        _totp = Totp.Parse(FTotp.Text);
         PwdMeta.Text = isNew ? "" : Loc.T($"Last changed {e.PasswordChanged.LocalDateTime:d}", $"Son değişiklik {e.PasswordChanged.LocalDateTime:d}");
         FillHistory(e, isNew);
         var issue = isNew ? Issue.None : _health?.Of(e) ?? Issue.None;
@@ -1108,7 +1119,7 @@ public partial class MainWindow : Window, IBridgeHost
 
     private void ClearDetail()
     {
-        FTitle.Clear(); FUrl.Clear(); FUser.Clear(); FNotes.Clear(); SetPassword(""); ShowPlain(false);
+        FTitle.Clear(); FUrl.Clear(); FUser.Clear(); FNotes.Clear(); FTotp.Clear(); _totp = null; SetPassword(""); ShowPlain(false);
         ShowPane(null);
     }
 
@@ -1123,6 +1134,13 @@ public partial class MainWindow : Window, IBridgeHost
             FTitle.Focus();
             return false;
         }
+        string totpText = FTotp.Text.Trim();
+        if (totpText.Length > 0 && Totp.Parse(totpText) is null)
+        {
+            ShowToast(Loc.T("That 2FA key doesn't look right. Paste it again from the site.", "Bu 2FA anahtarı doğru görünmüyor. Siteden tekrar yapıştır."), problem: true);
+            FTotp.Focus();
+            return false;
+        }
         var entry = _current;
         entry.Title = FTitle.Text.Trim().Length > 0 ? FTitle.Text.Trim() : OriginMatch.Host(FUrl.Text) ?? FUrl.Text.Trim();
         entry.Url = FUrl.Text.Trim();
@@ -1132,6 +1150,7 @@ public partial class MainWindow : Window, IBridgeHost
         string? pwd = _pwdDirty ? CurrentPasswordText() : null;
         if (_isNew) _vault.Add(entry, pwd ?? "", FNotes.Text);
         else _vault.Update(entry, pwd, FNotes.Text);
+        if (totpText != _vault.RevealTotp(entry)) _vault.SetTotp(entry, totpText);
         try { _vault.Save(); }
         catch (Exception ex)
         {
@@ -1271,6 +1290,38 @@ public partial class MainWindow : Window, IBridgeHost
     {
         if (_vault is null || !await MayRevealAsync(e) || _vault is null) return;
         CopiedToast(SecureClipboard.CopySecret(_vault.RevealPassword(e)), Loc.T("Copied — clears in 20 s", "Kopyalandı — 20 sn sonra silinir"));
+    }
+
+    // ── Two-factor codes ───────────────────────────────────────────────────
+
+    private Totp? _totp;
+    private DispatcherTimer? _totpTimer;
+
+    /// <summary>Refreshes the live code once a second while a login with 2FA is on screen.</summary>
+    private void TickTotp()
+    {
+        bool live = _vault is not null && _totp is not null && !_editing && TotpRow.Visibility == Visibility.Visible;
+        if (!live) { _totpTimer?.Stop(); TotpCode.Text = TotpLeft.Text = ""; return; }
+        if (_totpTimer is null)
+        {
+            _totpTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            _totpTimer.Tick += (_, _) => TickTotp();
+        }
+        _totpTimer.Start();
+        var now = DateTimeOffset.UtcNow;
+        // A protected login keeps its code hidden like its password; Copy still asks Windows Hello.
+        if (_current is { Critical: true }) TotpCode.Text = new string('•', 3) + " " + new string('•', 3);
+        else { string c = _totp!.Code(now); TotpCode.Text = c.Length == 6 ? c[..3] + " " + c[3..] : c; }
+        int left = _totp!.SecondsLeft(now);
+        TotpLeft.Text = Loc.T($"{left} s", $"{left} sn");
+        TotpLeft.Foreground = (Brush)FindResource(left <= 5 ? "Caution" : "TextFillColorSecondaryBrush");
+        System.Windows.Automation.AutomationProperties.SetName(TotpCode, Loc.T("2FA code", "2FA kodu"));
+    }
+
+    private async void OnCopyTotp(object sender, RoutedEventArgs e)
+    {
+        if (_vault is null || _current is not { } c || _totp is null || !await MayRevealAsync(c) || _vault is null) return;
+        CopiedToast(SecureClipboard.CopySecret(_totp.Code(DateTimeOffset.UtcNow)), Loc.T("2FA code copied", "2FA kodu kopyalandı"));
     }
 
     private void OnCopyUser(object sender, RoutedEventArgs e)

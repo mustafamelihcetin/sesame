@@ -382,6 +382,21 @@
                                             </Button>
                                             <StackPanel x:Name="HistoryList" Visibility="Collapsed" Margin="0,4,0,0" />
 
+                                            <!-- Two-factor code: live in view, the key in edit. -->
+                                            <StackPanel x:Name="TotpRow" Visibility="Collapsed">
+                                                <TextBlock x:Name="LTotp" Style="{StaticResource Caption}" Margin="0,16,0,6" />
+                                                <DockPanel x:Name="TotpView">
+                                                    <Button x:Name="CopyTotp" DockPanel.Dock="Right" Click="OnCopyTotp" Width="40" Padding="0" Margin="8,0,0,0">
+                                                        <TextBlock Style="{StaticResource Icon}" Text="&#xE8C8;" FontSize="14" />
+                                                    </Button>
+                                                    <TextBlock x:Name="TotpLeft" DockPanel.Dock="Right" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="12,0,0,0" />
+                                                    <TextBlock x:Name="TotpCode" FontFamily="Cascadia Mono, Consolas" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource Accent}"
+                                                               Margin="12,0,0,0" VerticalAlignment="Center" />
+                                                </DockPanel>
+                                                <TextBox x:Name="FTotp" Height="34" VerticalContentAlignment="Center" FontFamily="Cascadia Mono, Consolas" Visibility="Collapsed" />
+                                                <TextBlock x:Name="TotpHint" Style="{StaticResource Caption}" Margin="0,6,0,0" TextWrapping="Wrap" Visibility="Collapsed" />
+                                            </StackPanel>
+
                                             <StackPanel x:Name="NotesRow">
                                                 <TextBlock x:Name="LNotes" Style="{StaticResource Caption}" Margin="0,16,0,6" />
                                                 <TextBox x:Name="FNotes" MinHeight="72" AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top" Padding="10,8" />

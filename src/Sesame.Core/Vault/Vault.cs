@@ -132,6 +132,18 @@ public sealed class Vault : IDisposable
     /// <summary>Deletes for good. Only from the trash.</summary>
     public bool Purge(Entry e) { EnsureOpen(); return e.Deleted is not null && _entries.Remove(e); }
 
+    /// <summary>Sets or clears (empty) the two-factor secret. Throws for text that isn't a valid secret.</summary>
+    public void SetTotp(Entry e, string secret)
+    {
+        EnsureOpen();
+        secret = secret.Trim();
+        if (secret.Length > 0 && Tools.Totp.Parse(secret) is null) throw new FormatException("Not a valid two-factor key.");
+        e.SealedTotp = secret.Length == 0 ? [] : Seal(e, secret, "totp");
+        e.Modified = DateTimeOffset.UtcNow;
+    }
+
+    public string RevealTotp(Entry e) => e.SealedTotp.Length == 0 ? "" : Reveal(e, e.SealedTotp, "totp");
+
     public string RevealHistory(Entry e, PasswordVersion v) => Reveal(e, v.Sealed, "password");
 
     public string RevealPassword(Entry e) => Reveal(e, e.SealedPassword, "password");

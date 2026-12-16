@@ -178,6 +178,20 @@ public sealed class TrashAndHistoryTests : IDisposable
     public void Dispose() => Directory.Delete(_dir, recursive: true);
 
     [Fact]
+    public void Totp_secret_is_sealed_and_survives_reopen()
+    {
+        using (var v = Sesame.Core.Vault.Vault.Create(P, "pw", _key, Fast))
+        {
+            var e = v.Add(new Sesame.Core.Vault.Entry { Title = "a" }, "p");
+            Assert.Throws<FormatException>(() => v.SetTotp(e, "nope"));
+            v.SetTotp(e, "JBSWY3DPEHPK3PXP");
+            v.Save();
+        }
+        using var r = Sesame.Core.Vault.Vault.Open(P, "pw", _key);
+        Assert.Equal("JBSWY3DPEHPK3PXP", r.RevealTotp(r.Entries[0]));
+    }
+
+    [Fact]
     public void Changing_a_password_keeps_the_last_five()
     {
         using var v = Sesame.Core.Vault.Vault.Create(P, "pw", _key, Fast);
@@ -245,5 +259,31 @@ public sealed class RecoveryTests : IDisposable
         using (var r = Sesame.Core.Vault.Recovery.Open(path, blob, code.ToLowerInvariant().Replace('-', ' ')))
             Assert.Equal("secret", r.RevealPassword(r.Entries[0]));
         Assert.Throws<Sesame.Core.Vault.WrongCredentialsException>(() => Sesame.Core.Vault.Recovery.Open(path, blob, Sesame.Core.Vault.Recovery.NewCode()));
+    }
+}
+
+public sealed class TotpTests
+{
+    [Theory] // RFC 6238 appendix B
+    [InlineData("SHA1", "12345678901234567890", 59, "94287082")]
+    [InlineData("SHA256", "12345678901234567890123456789012", 59, "46119246")]
+    [InlineData("SHA512", "1234567890123456789012345678901234567890123456789012345678901234", 59, "90693936")]
+    [InlineData("SHA1", "12345678901234567890", 1111111109, "07081804")]
+    public void Rfc6238Vectors(string algo, string secret, long t, string expected) =>
+        Assert.Equal(expected, new Totp(Encoding.ASCII.GetBytes(secret), 8, 30, algo).Code(DateTimeOffset.FromUnixTimeSeconds(t)));
+
+    [Fact]
+    public void ParsesLinksAndSecrets()
+    {
+        // "12345678901234567890" in Base32
+        const string b32 = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+        var a = Totp.Parse("otpauth://totp/Site:me?secret=" + b32 + "&issuer=Site&digits=8");
+        Assert.NotNull(a);
+        Assert.Equal(8, a.Digits);
+        Assert.Equal("94287082", a.Code(DateTimeOffset.FromUnixTimeSeconds(59)));
+        Assert.NotNull(Totp.Parse("gezd gnbv gy3t qojq gezd gnbv gy3t qojq"));
+        Assert.Null(Totp.Parse("not a key"));
+        Assert.Null(Totp.Parse("otpauth://hotp/x?secret=" + b32));
+        Assert.Equal(1, new Totp([1], 6, 30).SecondsLeft(DateTimeOffset.FromUnixTimeSeconds(59)));
     }
 }

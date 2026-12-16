@@ -20,6 +20,8 @@ public sealed class Entry
 
     public byte[] SealedPassword { get; set; } = [];
     public byte[] SealedNotes { get; set; } = [];
+    /// <summary>Two-factor secret (otpauth link or Base32), sealed like the password. Empty when none.</summary>
+    public byte[] SealedTotp { get; set; } = [];
 
     /// <summary>The last few passwords, newest first, still sealed. Kept so a botched change on a site loses nothing.</summary>
     public List<PasswordVersion> History { get; set; } = [];
