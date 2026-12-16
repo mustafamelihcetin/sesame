@@ -21,6 +21,8 @@ public sealed class Entry
     public DateTimeOffset Created { get; init; } = DateTimeOffset.UtcNow;
     public DateTimeOffset Modified { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset PasswordChanged { get; set; } = DateTimeOffset.UtcNow;
+    /// <summary>Last copied or filled, so the logins you use come first.</summary>
+    public DateTimeOffset? LastUsed { get; set; }
 
     public byte[] SealedPassword { get; set; } = [];
     public byte[] SealedNotes { get; set; } = [];

@@ -469,6 +469,10 @@
                             <StackPanel VerticalAlignment="Center">
                                 <TextBlock x:Name="HealthHeader" Style="{StaticResource PageHeader}" />
                                 <TextBlock x:Name="HealthSummary" Style="{StaticResource Caption}" FontSize="14" TextWrapping="Wrap" />
+                                <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+                                    <Button x:Name="TourButton" Style="{StaticResource PrimaryButton}" Click="OnTour" />
+                                    <TextBlock x:Name="ScoreTrend" Style="{StaticResource Caption}" FontSize="13" VerticalAlignment="Center" Margin="14,0,0,0" />
+                                </StackPanel>
                             </StackPanel>
                             <c:HealthRing x:Name="BigRing" Grid.Column="1" Width="96" Height="96" Margin="24,0,0,0" />
                         </Grid>
@@ -541,6 +545,10 @@
                             </Border>
                             <Border Style="{StaticResource Card}" Padding="24,18" Margin="0,12,0,0">
                                 <StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
+                                        <RadioButton x:Name="GenModeChars" Style="{StaticResource TabPill}" GroupName="GenMode" IsChecked="True" Checked="OnGenMode" />
+                                        <RadioButton x:Name="GenModeWords" Style="{StaticResource TabPill}" GroupName="GenMode" Checked="OnGenMode" />
+                                    </StackPanel>
                                     <DockPanel>
                                         <TextBlock x:Name="GenLengthValue" DockPanel.Dock="Right" FontWeight="SemiBold" />
                                         <TextBlock x:Name="GenLengthLabel" />

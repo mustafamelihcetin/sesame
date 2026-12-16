@@ -22,4 +22,34 @@ public static class PasswordGenerator
             if (sets.All(s => c.Any(s.Contains))) return new string(c);
         }
     }
+
+    private static readonly Dictionary<string, string[]> Lists = [];
+
+    private static string[] WordList(string lang)
+    {
+        lock (Lists)
+        {
+            if (Lists.TryGetValue(lang, out var w)) return w;
+            using var st = typeof(PasswordGenerator).Assembly.GetManifestResourceStream($"words-{lang}.txt")
+                           ?? throw new InvalidOperationException("Word list missing.");
+            using var r = new StreamReader(st);
+            return Lists[lang] = r.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        }
+    }
+
+    /// <summary>Random words, easy to read and type ("Deniz-Kalem-Bulut-Ayva-Kedi7"). lang is "en" or "tr".</summary>
+    public static string Words(int count = 5, string lang = "en")
+    {
+        if (count is < 3 or > 10) throw new ArgumentOutOfRangeException(nameof(count));
+        var list = WordList(lang == "tr" ? "tr" : "en");
+        var words = new string[count];
+        for (int i = 0; i < count; i++)
+        {
+            string w = list[RandomNumberGenerator.GetInt32(list.Length)];
+            words[i] = char.ToUpperInvariant(w[0]) + w[1..];
+        }
+        int d = RandomNumberGenerator.GetInt32(count);
+        words[d] += Digits[RandomNumberGenerator.GetInt32(Digits.Length)];
+        return string.Join('-', words);
+    }
 }

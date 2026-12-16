@@ -59,6 +59,8 @@ public sealed class BridgeService(IBridgeHost host)
                 if (e is null || !OriginMatch.Matches(e.Url, url)) return Error("notForThisSite");
                 if (e.Critical && !await host.ConfirmCriticalAsync(e)) return Error("declined");
                 if (host.Vault != vault || vault.IsLocked) return Error("locked");
+                e.LastUsed = DateTimeOffset.UtcNow;
+                try { vault.Save(); } catch { /* ordering is a nicety; the fill still works */ }
                 return new() { ["ok"] = true, ["username"] = e.Username, ["password"] = vault.RevealPassword(e) };
             }
 
@@ -100,7 +102,7 @@ public sealed class BridgeService(IBridgeHost host)
     }
 
     private static IEnumerable<Entry> Matching(Vault.Vault v, string url) =>
-        v.Entries.Where(e => e.Kind == EntryKind.Login && OriginMatch.Matches(e.Url, url)).OrderByDescending(e => e.Favorite).ThenBy(e => e.Title);
+        v.Entries.Where(e => e.Kind == EntryKind.Login && OriginMatch.Matches(e.Url, url)).OrderByDescending(e => e.Favorite).ThenByDescending(e => e.LastUsed ?? DateTimeOffset.MinValue).ThenBy(e => e.Title);
 
     private static JsonObject Error(string code) => new() { ["ok"] = false, ["error"] = code };
 }

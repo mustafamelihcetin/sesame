@@ -52,10 +52,30 @@ public static class Health
         return new HealthReport(issues);
     }
 
+    private static readonly Lazy<HashSet<string>> Leaked = new(() =>
+    {
+        var set = new HashSet<string>(Common, StringComparer.OrdinalIgnoreCase);
+        using var st = typeof(Health).Assembly.GetManifestResourceStream("common-passwords.txt");
+        if (st is null) return set;
+        using var r = new StreamReader(st);
+        while (r.ReadLine() is { } line) if (line.Length > 0) set.Add(line);
+        return set;
+    });
+
+    /// <summary>On a list of the most used passwords, as is or with digits and symbols tacked on ("Password123!").</summary>
+    public static bool IsCommon(string pwd)
+    {
+        if (Leaked.Value.Contains(pwd)) return true;
+        int n = pwd.Length;
+        while (n > 0 && !char.IsLetter(pwd[n - 1])) n--;
+        string core = pwd[..n];
+        return core.Length >= 4 && core.Length < pwd.Length && Leaked.Value.Contains(core);
+    }
+
     /// <summary>Short, common, or built from too few kinds of characters.</summary>
     public static bool IsWeak(string pwd)
     {
-        if (pwd.Length < 10 || Common.Contains(pwd)) return true;
+        if (pwd.Length < 10 || IsCommon(pwd)) return true;
         int kinds = (pwd.Any(char.IsLower) ? 1 : 0) + (pwd.Any(char.IsUpper) ? 1 : 0) + (pwd.Any(char.IsDigit) ? 1 : 0)
                   + (pwd.Any(c => !char.IsLetterOrDigit(c)) ? 1 : 0);
         if (pwd.Length >= 16) return false; // long passphrases are strong even with one kind

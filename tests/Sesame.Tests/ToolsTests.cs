@@ -287,3 +287,31 @@ public sealed class TotpTests
         Assert.Equal(1, new Totp([1], 6, 30).SecondsLeft(DateTimeOffset.FromUnixTimeSeconds(59)));
     }
 }
+
+public sealed class CommonPasswordTests
+{
+    [Theory]
+    [InlineData("password", true)]
+    [InlineData("Password123!", true)]
+    [InlineData("qwertyuiop", true)]
+    [InlineData("Kuzey-Ruzgari-47!", false)]
+    public void Detects_common_passwords(string pwd, bool common) => Assert.Equal(common, Health.IsCommon(pwd));
+
+    [Fact]
+    public void Ten_character_common_password_is_weak() => Assert.True(Health.IsWeak("Qwertyuiop1!"));
+}
+
+public sealed class PassphraseTests
+{
+    [Theory]
+    [InlineData("en")]
+    [InlineData("tr")]
+    public void Words_are_strong_and_readable(string lang)
+    {
+        string p = PasswordGenerator.Words(5, lang);
+        Assert.Equal(5, p.Split('-').Length);
+        Assert.Contains(p, char.IsDigit);
+        Assert.False(Health.IsWeak(p));
+        Assert.NotEqual(p, PasswordGenerator.Words(5, lang));
+    }
+}

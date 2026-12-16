@@ -38,6 +38,7 @@ async function load() {
   $("save").textContent = T("Save", "Kaydet");
   $("generate").textContent = T("New password", "Yeni parola");
   $("retry").textContent = T("Try again", "Tekrar dene");
+  $("trust").textContent = T("Offline · stays on this PC", "Çevrimdışı · bu bilgisayarda kalır");
   $("logins").replaceChildren();
   $("retry").hidden = true;
 
@@ -53,6 +54,14 @@ async function load() {
   $("host").textContent = url.hostname.replace(/^www\./, "");
 
   status(T("Looking…", "Bakılıyor…"));
+  // A password typed on the page but not yet saved: make Save the obvious next step.
+  let typed = null;
+  try {
+    const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [0] }, func: readPage, args: [origin] });
+    typed = res && res.result;
+  } catch { /* pages like the Web Store can't be read; the rest still works */ }
+  $("save").classList.toggle("primary", !!typed);
+  if (typed) $("save").textContent = T("Save this login", "Bu girişi kaydet");
   const r = await ask({ type: "query", url: tab.url });
   if (!r.ok) {
     status(explain(r), true);
@@ -60,7 +69,11 @@ async function load() {
     return;
   }
   if (r.insecure) { status(explain({ error: "insecure" }), true); $("save").disabled = $("generate").disabled = true; return; }
-  if (r.logins.length === 0) { status(T("No login saved here.", "Burada kayıtlı giriş yok.")); return; }
+  if (r.logins.length === 0) {
+    status(typed ? T("Not saved yet. Save it to Sesame?", "Henüz kayıtlı değil. Sesame'e kaydedilsin mi?") : T("No login saved here.", "Burada kayıtlı giriş yok."));
+    if (typed) $("save").focus();
+    return;
+  }
   status("");
   for (const l of r.logins) {
     const li = document.createElement("li");
@@ -69,6 +82,7 @@ async function load() {
     const initial = document.createElement("span");
     initial.className = "initial";
     initial.textContent = (l.title || "•").charAt(0).toUpperCase();
+    initial.style.background = tileColor(l.title || "");
     const lines = document.createElement("span");
     lines.className = "lines";
     const t = document.createElement("span"); t.className = "title"; t.textContent = l.title;
@@ -81,6 +95,15 @@ async function load() {
     $("logins").append(li);
   }
   $("logins").querySelector("button")?.focus();
+}
+
+// Same steady per-site colour as the app's list.
+function tileColor(name) {
+  const hues = [174, 200, 222, 262, 320, 350, 18, 36, 140, 96];
+  let h = 23;
+  for (const c of name.toLowerCase()) h = (h * 31 + c.charCodeAt(0)) | 0;
+  const hue = hues[(h >>> 0) % hues.length];
+  return `linear-gradient(135deg, hsl(${hue} 50% 52%), hsl(${hue} 55% 36%))`;
 }
 
 async function fill(id) {

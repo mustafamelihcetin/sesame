@@ -255,6 +255,8 @@ public partial class MainWindow : Window, IBridgeHost
         GenCopyLabel.Text = Loc.T("Copy", "Kopyala");
         GenNewLabel.Text = Loc.T("New", "Yenile");
         GenLengthLabel.Text = Loc.T("Length", "Uzunluk");
+        GenModeChars.Content = Loc.T("Characters", "Karakter");
+        GenModeWords.Content = Loc.T("Words", "Kelime");
         GenSymbols.Content = Loc.T("Include symbols (!@#…)", "Simge ekle (!@#…)");
         HealthHeader.Text = Loc.T("Health", "Sağlık");
         HealthEmptyText.Text = Loc.T("All passwords look good.", "Bütün parolalar iyi görünüyor.");
@@ -572,7 +574,7 @@ public partial class MainWindow : Window, IBridgeHost
         VaultView.Effect = null;
         Curtain.Visibility = Visibility.Collapsed;
         _vault.Dispose();
-        _totp = null; _totpTimer?.Stop();
+        _totp = null; _totpTimer?.Stop(); _tour = false;
         _vault = null;
         _current = null;
         _health = null;
@@ -857,11 +859,61 @@ public partial class MainWindow : Window, IBridgeHost
             .OrderByDescending(e => (int)_health.Of(e)).ThenBy(e => e.Title, StringComparer.CurrentCultureIgnoreCase)
             .Select(e => new Row(e, _health.Of(e))).ToList();
         HealthList.ItemsSource = rows;
+        TourButton.Visibility = rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        TourButton.Content = _tour ? Loc.T("Next one", "Sıradaki") : Loc.T("Fix them one by one", "Tek tek düzelt");
+        RecordScore(score);
         HealthEmpty.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         HealthSummary.Text = rows.Count == 0
             ? Loc.T("Every password is strong, unique and fresh.", "Bütün parolalar güçlü, tek ve güncel.")
             : Loc.T($"{rows.Count} passwords are worth changing. Open one, make a new password, then change it on the site too.",
                     $"{rows.Count} parolayı değiştirmek iyi olur. Birini aç, yeni parola üret, sonra sitede de değiştir.");
+    }
+
+    // ── Fix tour and progress ──────────────────────────────────────────────
+
+    private bool _tour;
+
+    private Entry? NextToFix() => _vault is null || _health is null ? null
+        : _vault.Entries.Where(e => _health.Of(e) != Issue.None).OrderByDescending(e => (int)_health.Of(e)).ThenBy(e => e.Title, StringComparer.CurrentCultureIgnoreCase).FirstOrDefault();
+
+    /// <summary>Walks the worst passwords first: open, a new password is ready, save, and the next one is a click away.</summary>
+    private void OnTour(object sender, RoutedEventArgs e)
+    {
+        if (NextToFix() is not { } next) { _tour = false; return; }
+        _tour = true;
+        OpenEntry(next);
+        ShowToast(Loc.T("Change it on the site too, then save here.", "Sitede de değiştir, sonra burada kaydet."), 6);
+    }
+
+    /// <summary>After a save during the tour: say what's left and offer the next one.</summary>
+    private void TourStep()
+    {
+        if (!_tour) return;
+        int left = _health?.Issues.Values.Count(i => i != Issue.None) ?? 0;
+        if (left == 0) { _tour = false; ShowToast(Loc.T("All fixed. Nice work.", "Hepsi düzeldi. Harika."), 5); return; }
+        ShowToast(Loc.T($"Saved. {left} to go.", $"Kaydedildi. {left} tane kaldı."), 8,
+                  action: (Loc.T("Next one", "Sıradaki"), () => OnTour(this, new RoutedEventArgs())));
+    }
+
+    private void RecordScore(int score)
+    {
+        if (_vault is null || _vault.Entries.Count(x => x.Kind == EntryKind.Login) == 0) { ScoreTrend.Text = ""; return; }
+        string today = DateTime.Now.ToString("yyyy-MM-dd");
+        if (!_settings.ScoreHistory.TryGetValue(today, out int had) || had != score)
+        {
+            _settings.ScoreHistory[today] = score;
+            foreach (var old in _settings.ScoreHistory.Keys.Where(k => string.CompareOrdinal(k, DateTime.Now.AddDays(-90).ToString("yyyy-MM-dd")) < 0).ToList())
+                _settings.ScoreHistory.Remove(old);
+            try { _settings.Save(Dir); } catch { /* progress is a nicety */ }
+        }
+        // Compare with the oldest score from the last 30 days.
+        string from = DateTime.Now.AddDays(-30).ToString("yyyy-MM-dd");
+        var earlier = _settings.ScoreHistory.Where(kv => string.CompareOrdinal(kv.Key, from) >= 0 && kv.Key != today).Select(kv => (int?)kv.Value).FirstOrDefault();
+        int diff = earlier is { } p ? score - p : 0;
+        ScoreTrend.Text = earlier is null ? "" : diff > 0 ? Loc.T($"▲ {diff} points this month", $"▲ Bu ay {diff} puan arttı")
+                        : diff < 0 ? Loc.T($"▼ {-diff} points this month", $"▼ Bu ay {-diff} puan düştü")
+                        : Loc.T("Same as earlier this month", "Ay başından beri aynı");
+        ScoreTrend.Foreground = (Brush)FindResource(diff > 0 ? "Success" : diff < 0 ? "Caution" : "TextFillColorSecondaryBrush");
     }
 
     private void OnHealthFix(object sender, RoutedEventArgs e)
@@ -891,11 +943,13 @@ public partial class MainWindow : Window, IBridgeHost
     {
         int len = (int)GenLength.Value;
         bool sym = GenSymbols.IsChecked == true;
-        _generated = PasswordGenerator.Generate(len, sym);
+        bool words = GenModeWords.IsChecked == true;
+        _generated = words ? PasswordGenerator.Words(len, Loc.Tr ? "tr" : "en") : PasswordGenerator.Generate(len, sym);
         Colorize(GenOutput, _generated);
         Motion.FadeUp(GenOutput, 0, 6, 220);
         GenLengthValue.Text = len.ToString();
-        double bits = len * Math.Log2(sym ? 79 : 56);
+        // Words: each draws from a list (TR ~600, EN 1296), plus one digit placed at random.
+        double bits = words ? len * Math.Log2(Loc.Tr ? 597 : 1296) + Math.Log2(8 * len) : len * Math.Log2(sym ? 79 : 56);
         GenStrength.Text = bits >= 128 ? Loc.T("Very strong", "Çok güçlü") : bits >= 90 ? Loc.T("Strong", "Güçlü") : Loc.T("Good", "İyi");
         double f = Math.Clamp(bits / 160, 0.08, 1);
         GenFill.Width = new GridLength(f, GridUnitType.Star);
@@ -904,6 +958,19 @@ public partial class MainWindow : Window, IBridgeHost
     }
 
     private void OnGenOptions(object sender, RoutedEventArgs e) { if (IsLoaded) NewGenerated(); }
+
+    /// <summary>Words are easier to read out and type; characters are shorter for the same strength.</summary>
+    private void OnGenMode(object sender, RoutedEventArgs e)
+    {
+        if (GenLength is null || GenSymbols is null) return;
+        bool words = GenModeWords.IsChecked == true;
+        GenLength.ValueChanged -= OnGenOptions;
+        (GenLength.Minimum, GenLength.Maximum, GenLength.Value) = words ? (4, 8, 5) : (12, 48, 20);
+        GenLength.ValueChanged += OnGenOptions;
+        GenLengthLabel.Text = words ? Loc.T("Words", "Kelime sayısı") : Loc.T("Length", "Uzunluk");
+        GenSymbols.Visibility = words ? Visibility.Collapsed : Visibility.Visible;
+        if (IsLoaded) NewGenerated();
+    }
     private void OnGenNew(object sender, RoutedEventArgs e) => NewGenerated();
     private void OnGenCopy(object sender, RoutedEventArgs e) =>
         CopiedToast(SecureClipboard.CopySecret(_generated), Loc.T("Copied — clears in 20 s", "Kopyalandı — 20 sn sonra silinir"));
@@ -1279,7 +1346,7 @@ public partial class MainWindow : Window, IBridgeHost
         _editing = false;
         Analyze();
         Edit(entry, isNew: false);
-        ShowToast(Loc.T("Saved", "Kaydedildi"));
+        if (_tour) TourStep(); else ShowToast(Loc.T("Saved", "Kaydedildi"));
         return true;
     }
 
@@ -1408,6 +1475,8 @@ public partial class MainWindow : Window, IBridgeHost
     {
         if (_vault is null || !await MayRevealAsync(e) || _vault is null) return;
         CopiedToast(SecureClipboard.CopySecret(_vault.RevealPassword(e)), Loc.T("Copied — clears in 20 s", "Kopyalandı — 20 sn sonra silinir"));
+        e.LastUsed = DateTimeOffset.UtcNow;
+        try { _vault.Save(); } catch { /* ordering is a nicety */ }
     }
 
     // ── Two-factor codes ───────────────────────────────────────────────────

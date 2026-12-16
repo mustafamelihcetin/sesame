@@ -11,6 +11,8 @@ internal sealed class Settings
     public DateTimeOffset? LastBackup { get; set; }
     /// <summary>The USB stick chosen for automatic backups, known by a marker file on it. Null when off.</summary>
     public string? UsbBackupId { get; set; }
+    /// <summary>One health score per day (yyyy-MM-dd → 0–100), the last 90 days, to show progress.</summary>
+    public SortedDictionary<string, int> ScoreHistory { get; set; } = [];
 
     private static string File(string dir) => Path.Combine(dir, "settings.json");
 
