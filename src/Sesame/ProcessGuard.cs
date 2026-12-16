@@ -12,7 +12,8 @@ internal static class ProcessGuard
     private const int SeKernelObject = 6;
     private const uint DaclInfo = 0x4, ProtectedDacl = 0x80000000;
     // SYSTEM: full. You: only query limited info, wait on it, end it.
-    private const string Allowed = "0x101001"; // PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE | PROCESS_TERMINATE
+    // Ending Sesame must always work (Task Manager, PowerShell, updates): query info, wait, terminate. Never memory access.
+    private const string Allowed = "0x101401"; // PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE | PROCESS_TERMINATE
 
     public static bool Apply()
     {
