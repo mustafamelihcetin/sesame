@@ -178,6 +178,19 @@ public sealed class TrashAndHistoryTests : IDisposable
     public void Dispose() => Directory.Delete(_dir, recursive: true);
 
     [Fact]
+    public void Vault_key_is_encrypted_while_in_memory()
+    {
+        using var v = Sesame.Core.Vault.Vault.Create(P, "pw", _key, Fast);
+        byte[] wrap = new byte[32];
+        byte[] plain = Sesame.Core.Crypto.Aead.Open(wrap, v.SealVaultKey(wrap), "sesame/quick-unlock/v1"u8);
+        var held = (byte[])typeof(Sesame.Core.Vault.Vault).GetField("_vaultKey", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(v)!;
+        Assert.NotEqual(plain, held);
+        // And it still works.
+        var e = v.Add(new Sesame.Core.Vault.Entry { Title = "a" }, "secret");
+        Assert.Equal("secret", v.RevealPassword(e));
+    }
+
+    [Fact]
     public void Totp_secret_is_sealed_and_survives_reopen()
     {
         using (var v = Sesame.Core.Vault.Vault.Create(P, "pw", _key, Fast))

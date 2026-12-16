@@ -10,7 +10,7 @@ public sealed class Vault : IDisposable
 {
     private readonly string _path;
     private VaultFile _file;
-    private byte[] _vaultKey; // pinned, wiped on lock
+    private byte[] _vaultKey; // pinned, encrypted in memory (MemoryGuard), wiped on lock
     private readonly List<Entry> _entries;
 
     public const int HistoryLimit = 5;
@@ -29,7 +29,16 @@ public sealed class Vault : IDisposable
         _path = path;
         _file = file;
         _vaultKey = vaultKey;
+        MemoryGuard.Protect(_vaultKey);
         _entries = entries;
+    }
+
+    /// <summary>Runs with the plain vault key for as short a time as possible.</summary>
+    private T WithKey<T>(Func<byte[], T> use)
+    {
+        byte[] k = MemoryGuard.Open(_vaultKey);
+        try { return use(k); }
+        finally { CryptographicOperations.ZeroMemory(k); }
     }
 
     public static Vault Create(string path, string password, ReadOnlySpan<byte> keyFile, KdfParams? kdf = null)
@@ -64,7 +73,9 @@ public sealed class Vault : IDisposable
     public byte[] SealVaultKey(ReadOnlySpan<byte> wrappingKey)
     {
         EnsureOpen();
-        return Aead.Seal(wrappingKey, _vaultKey, QuickUnlockAad);
+        byte[] wk = wrappingKey.ToArray();
+        try { return WithKey(k => Aead.Seal(wk, k, QuickUnlockAad)); }
+        finally { CryptographicOperations.ZeroMemory(wk); }
     }
 
     /// <summary>Opens with a vault key sealed by <see cref="SealVaultKey"/>.</summary>
@@ -162,7 +173,7 @@ public sealed class Vault : IDisposable
     {
         EnsureOpen();
         byte[] json = JsonSerializer.SerializeToUtf8Bytes(_entries);
-        _file = _file with { Body = Aead.Seal(_vaultKey, json, _file.BodyAad()) };
+        _file = _file with { Body = WithKey(k => Aead.Seal(k, json, _file.BodyAad())) };
         CryptographicOperations.ZeroMemory(json);
         VaultFile.WriteAtomic(_path, _file.ToBytes());
     }
@@ -172,7 +183,9 @@ public sealed class Vault : IDisposable
     {
         EnsureOpen();
         var fresh = _file with { Kdf = kdf ?? _file.Kdf, Salt = RandomNumberGenerator.GetBytes(Kdf.SaltSize) };
-        _file = Wrap(fresh, _vaultKey, newPassword, newKeyFile);
+        byte[] nk = newKeyFile.ToArray();
+        try { _file = WithKey(k => Wrap(fresh, k, newPassword, nk)); }
+        finally { CryptographicOperations.ZeroMemory(nk); }
         Save();
     }
 
@@ -203,7 +216,7 @@ public sealed class Vault : IDisposable
 
     private byte[] Seal(Entry e, string value, string field)
     {
-        byte[] key = Kdf.EntryKey(_vaultKey, e.Id);
+        byte[] key = WithKey(k => Kdf.EntryKey(k, e.Id));
         byte[] plain = Encoding.UTF8.GetBytes(value);
         try { return Aead.Seal(key, plain, Aad(e, field)); }
         finally { CryptographicOperations.ZeroMemory(key); CryptographicOperations.ZeroMemory(plain); }
@@ -212,7 +225,7 @@ public sealed class Vault : IDisposable
     private string Reveal(Entry e, byte[] sealedValue, string field)
     {
         EnsureOpen();
-        byte[] key = Kdf.EntryKey(_vaultKey, e.Id);
+        byte[] key = WithKey(k => Kdf.EntryKey(k, e.Id));
         byte[]? plain = null;
         try
         {
