@@ -28,7 +28,10 @@ internal static class Qa
         Shot(w, Path.Combine(outDir, "1-lock.png"));
         w.QaExplain(0, 1); await Settle(1200); Shot(w, Path.Combine(outDir, "1b-how.png"));
         w.QaExplain(2, 3); await Settle(1200); Shot(w, Path.Combine(outDir, "1c-risk.png"));
-        w.QaExplain(1, 1); await Settle(1200); Shot(w, Path.Combine(outDir, "1d-trust.png"));
+        w.QaExplain(0, 3); await Task.Delay(250); Shot(w, Path.Combine(outDir, "1e-anim-a.png"));
+        await Task.Delay(900); Shot(w, Path.Combine(outDir, "1e-anim-b.png"));
+        await Task.Delay(900); Shot(w, Path.Combine(outDir, "1e-anim-c.png"));
+        w.QaExplain(1, 0); await Task.Delay(1500); Shot(w, Path.Combine(outDir, "1f-orbit.png"));
         w.QaExplain(-1, 0); await Settle(300);
 
         var vault = w.QaOpenOrCreate(Password, Seed);

@@ -87,7 +87,7 @@ internal sealed class Explainer : Grid
             else if (e.Key == Key.Right) { if (_i < _steps.Length - 1) Go(_i + 1); e.Handled = true; }
             else if (e.Key == Key.Left) { if (_i > 0) Go(_i - 1); e.Handled = true; }
         };
-        Loaded += (_, _) => { Go(0); Motion.FadeUp(_card, 0, 16, 380); _next.Focus(); };
+        Loaded += (_, _) => { Go(0); FadeIn(_card, 0, 280); _next.Focus(); };
     }
 
     /// <summary>Shows the explainer over the whole window.</summary>
@@ -128,8 +128,9 @@ internal sealed class Explainer : Grid
         AutomationName(_card, $"{_i + 1}/{_steps.Length}. {s.Title}. {s.Body}");
         System.Windows.Automation.Peers.UIElementAutomationPeer.FromElement(_card)?.RaiseAutomationEvent(System.Windows.Automation.Peers.AutomationEvents.LiveRegionChanged);
         Draw(s);
-        Motion.FadeUp(_title, 60, 8, 300);
-        Motion.FadeUp(_body, 140, 8, 300);
+        // Text only fades: moving text shimmers as it crosses pixel boundaries.
+        FadeIn(_title, 80, 260);
+        FadeIn(_body, 160, 300);
     }
 
     private void Draw(Step s)
@@ -137,61 +138,142 @@ internal sealed class Explainer : Grid
         _stage.Children.Clear();
         double w = 484, h = 150, r = 34;
         int n = s.Glyphs.Length;
-        var centers = Enumerable.Range(0, n).Select(k => n == 1 ? w / 2 : 70 + k * (w - 140) / (n - 1)).ToArray();
+        var cx = Enumerable.Range(0, n).Select(k => n == 1 ? w / 2 : 70 + k * (w - 140) / (n - 1)).ToArray();
         var accent = (Brush)Application.Current.FindResource(s.Warn ? "Caution" : "Accent");
+        var accentColor = (accent as SolidColorBrush)?.Color ?? Colors.Teal;
+        bool anim = Motion.On;
+        const double Cycle = 2.4; // seconds for the light to run the track
 
-        // Track between the icons.
+        // The whole scene glides in from the side on every step.
+        var slide = new TranslateTransform(anim ? 36 : 0, 0);
+        _stage.RenderTransform = slide;
+        if (anim)
+        {
+            slide.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(36, 0, TimeSpan.FromMilliseconds(420)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+            _stage.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(320)));
+        }
+
         if (n > 1)
         {
-            var track = new Line { X1 = centers[0], X2 = centers[^1], Y1 = h / 2, Y2 = h / 2, StrokeThickness = 2, StrokeDashArray = [2, 3] };
+            var track = new Line { X1 = cx[0] + r, X2 = cx[^1] - r, Y1 = h / 2, Y2 = h / 2, StrokeThickness = 2, StrokeDashArray = [2, 3] };
             track.SetResourceReference(Shape.StrokeProperty, "ControlStrongFillColorDefaultBrush");
             _stage.Children.Add(track);
         }
 
+        var discs = new List<(FrameworkElement disc, double x)>();
         for (int k = 0; k < n; k++)
         {
             bool crossed = s.Blocked && k == n - 1;
-            var halo = new Ellipse { Width = r * 2 + 24, Height = r * 2 + 24, Fill = Soft(accent, (byte)(crossed ? 0x00 : 0x22)) };
-            Canvas.SetLeft(halo, centers[k] - r - 12); Canvas.SetTop(halo, h / 2 - r - 12);
-            var disc = new Ellipse { Width = r * 2, Height = r * 2, Fill = Soft(accent, 0x33), Stroke = accent, StrokeThickness = crossed ? 0 : 1.5 };
+            // Ripples: two rings breathing outward, offset in time.
+            if (!crossed && anim)
+                for (int q = 0; q < 2; q++)
+                {
+                    var ring = new Ellipse { Width = r * 2, Height = r * 2, Stroke = accent, StrokeThickness = 1.5, Opacity = 0, RenderTransformOrigin = new Point(0.5, 0.5) };
+                    var st = new ScaleTransform(1, 1);
+                    ring.RenderTransform = st;
+                    Canvas.SetLeft(ring, cx[k] - r); Canvas.SetTop(ring, h / 2 - r);
+                    _stage.Children.Add(ring);
+                    var begin = TimeSpan.FromMilliseconds(600 + q * 1200 + k * 300);
+                    var grow = new DoubleAnimation(1, 1.7, TimeSpan.FromSeconds(2.4)) { BeginTime = begin, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut } };
+                    st.BeginAnimation(ScaleTransform.ScaleXProperty, grow);
+                    st.BeginAnimation(ScaleTransform.ScaleYProperty, grow);
+                    ring.BeginAnimation(OpacityProperty, new DoubleAnimation(0.55, 0, TimeSpan.FromSeconds(2.4)) { BeginTime = begin, RepeatBehavior = RepeatBehavior.Forever });
+                }
+
+            // Single-icon scenes get a slow orbit with a bright spark on it.
+            if (n == 1 && anim)
+            {
+                var orbit = new Ellipse { Width = r * 2 + 30, Height = r * 2 + 30, Stroke = accent, StrokeThickness = 1.2, StrokeDashArray = [1, 6], Opacity = 0.8, RenderTransformOrigin = new Point(0.5, 0.5) };
+                var spark = new Ellipse { Width = 8, Height = 8, Fill = accent, Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = accentColor, BlurRadius = 12, ShadowDepth = 0, Opacity = 1 } };
+                var holder = new Canvas { Width = r * 2 + 30, Height = r * 2 + 30, RenderTransformOrigin = new Point(0.5, 0.5) };
+                Canvas.SetLeft(spark, (r * 2 + 30) / 2 - 4); Canvas.SetTop(spark, -4);
+                holder.Children.Add(orbit); holder.Children.Add(spark);
+                var spin = new RotateTransform();
+                holder.RenderTransform = spin;
+                Canvas.SetLeft(holder, cx[k] - r - 15); Canvas.SetTop(holder, h / 2 - r - 15);
+                _stage.Children.Add(holder);
+                spin.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, 360, TimeSpan.FromSeconds(7)) { RepeatBehavior = RepeatBehavior.Forever });
+            }
+
+            var face = new Grid { Width = r * 2, Height = r * 2, RenderTransformOrigin = new Point(0.5, 0.5) };
+            var disc = new Ellipse { Fill = Soft(accent, 0x30), Stroke = accent, StrokeThickness = crossed ? 0 : 1.5 };
             if (crossed) disc.SetResourceReference(Shape.FillProperty, "ControlFillColorDefaultBrush");
-            Canvas.SetLeft(disc, centers[k] - r); Canvas.SetTop(disc, h / 2 - r);
-            var icon = new TextBlock { Text = s.Glyphs[k], FontSize = 28, Width = r * 2, TextAlignment = TextAlignment.Center, FontFamily = (FontFamily)Application.Current.FindResource("IconFont") };
+            var icon = new TextBlock { Text = s.Glyphs[k], FontSize = 28, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                                       FontFamily = (FontFamily)Application.Current.FindResource("IconFont") };
             if (crossed) icon.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorTertiaryBrush"); else icon.Foreground = accent;
-            Canvas.SetLeft(icon, centers[k] - r); Canvas.SetTop(icon, h / 2 - 16);
-            _stage.Children.Add(halo); _stage.Children.Add(disc); _stage.Children.Add(icon);
+            face.Children.Add(disc); face.Children.Add(icon);
             if (crossed)
             {
-                var slash = new Line { X1 = centers[k] - r + 10, Y1 = h / 2 + r - 10, X2 = centers[k] + r - 10, Y2 = h / 2 - r + 10, StrokeThickness = 3, StrokeEndLineCap = PenLineCap.Round, StrokeStartLineCap = PenLineCap.Round };
+                var slash = new Line { X1 = 12, Y1 = r * 2 - 12, X2 = r * 2 - 12, Y2 = 12, StrokeThickness = 3, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
                 slash.SetResourceReference(Shape.StrokeProperty, "Critical");
-                _stage.Children.Add(slash);
+                face.Children.Add(slash);
             }
-            if (Motion.On && !crossed) Pulse(halo, k * 250);
-            Motion.FadeUp(disc, 80 * k, 10, 340); Motion.FadeUp(icon, 80 * k, 10, 340);
+            Canvas.SetLeft(face, cx[k] - r); Canvas.SetTop(face, h / 2 - r);
+            _stage.Children.Add(face);
+            discs.Add((face, cx[k]));
+
+            if (anim)
+            {
+                // Pop in with a gentle overshoot, one after another.
+                var pop = new ScaleTransform(0.5, 0.5);
+                var shift = new TranslateTransform();
+                face.RenderTransform = new TransformGroup { Children = { pop, shift } };
+                face.Opacity = 0;
+                var delay = TimeSpan.FromMilliseconds(120 + 110 * k);
+                var up = new DoubleAnimation(0.5, 1, TimeSpan.FromMilliseconds(520)) { BeginTime = delay, EasingFunction = new BackEase { Amplitude = 0.45, EasingMode = EasingMode.EaseOut } };
+                pop.BeginAnimation(ScaleTransform.ScaleXProperty, up);
+                pop.BeginAnimation(ScaleTransform.ScaleYProperty, up);
+                face.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(260)) { BeginTime = delay });
+                if (crossed && s.Flow)
+                {
+                    // The light hits the wall: the blocked icon shudders each time.
+                    var shake = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromSeconds(Cycle), RepeatBehavior = RepeatBehavior.Forever, BeginTime = TimeSpan.FromMilliseconds(700) };
+                    foreach (var (t, v) in new[] { (0.0, 0.0), (0.70, 0.0), (0.74, -4.0), (0.78, 4.0), (0.82, -2.0), (0.86, 0.0), (1.0, 0.0) })
+                        shake.KeyFrames.Add(new LinearDoubleKeyFrame(v, KeyTime.FromPercent(t)));
+                    shift.BeginAnimation(TranslateTransform.XProperty, shake);
+                }
+            }
         }
 
-        if (s.Flow && n > 1 && Motion.On)
+        if (s.Flow && n > 1 && anim)
         {
-            var light = new Ellipse { Width = 12, Height = 12, Fill = accent, Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.White, BlurRadius = 14, ShadowDepth = 0, Opacity = 0.7 } };
+            var light = new Ellipse { Width = 12, Height = 12, Fill = accent, Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = accentColor, BlurRadius = 18, ShadowDepth = 0, Opacity = 1 } };
+            double from = cx[0], to = s.Blocked ? cx[^1] - r - 10 : cx[^1];
             Canvas.SetTop(light, h / 2 - 6);
+            Canvas.SetLeft(light, from - 6);
+            light.Opacity = 0; // hidden until its run starts
             _stage.Children.Add(light);
-            // The light runs to the end, or stops short of a blocked destination and fades.
-            double from = centers[0] + r, to = s.Blocked ? centers[^1] - r - 22 : centers[^1] - r - 6;
-            var run = new DoubleAnimation(from, to, TimeSpan.FromSeconds(1.6)) { RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } };
-            var fade = new DoubleAnimationUsingKeyFrames { RepeatBehavior = RepeatBehavior.Forever, Duration = TimeSpan.FromSeconds(1.6) };
-            fade.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(0)));
-            fade.KeyFrames.Add(new LinearDoubleKeyFrame(1, KeyTime.FromPercent(0.15)));
-            fade.KeyFrames.Add(new LinearDoubleKeyFrame(1, KeyTime.FromPercent(0.8)));
-            fade.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1)));
+            var begin = TimeSpan.FromMilliseconds(700);
+            var run = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromSeconds(Cycle), RepeatBehavior = RepeatBehavior.Forever, BeginTime = begin };
+            run.KeyFrames.Add(new LinearDoubleKeyFrame(from - 6, KeyTime.FromPercent(0)));
+            run.KeyFrames.Add(new EasingDoubleKeyFrame(to - 6, KeyTime.FromPercent(0.72), new SineEase { EasingMode = EasingMode.EaseInOut }));
+            run.KeyFrames.Add(new LinearDoubleKeyFrame(to - 6, KeyTime.FromPercent(1)));
+            var fade = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromSeconds(Cycle), RepeatBehavior = RepeatBehavior.Forever, BeginTime = begin };
+            foreach (var (t, v) in new[] { (0.0, 0.0), (0.1, 1.0), (0.72, 1.0), (0.86, 0.0), (1.0, 0.0) })
+                fade.KeyFrames.Add(new LinearDoubleKeyFrame(v, KeyTime.FromPercent(t)));
             light.BeginAnimation(Canvas.LeftProperty, run);
             light.BeginAnimation(OpacityProperty, fade);
+
+            // Each icon the light reaches lights up for a moment.
+            foreach (var (face, x) in discs)
+            {
+                if (s.Blocked && face == discs[^1].disc) continue;
+                double at = Math.Clamp((x - from) / Math.Max(1, to - from), 0, 1) * 0.72;
+                var glow = new System.Windows.Media.Effects.DropShadowEffect { Color = accentColor, BlurRadius = 26, ShadowDepth = 0, Opacity = 0 };
+                face.Effect = glow;
+                var flash = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromSeconds(Cycle), RepeatBehavior = RepeatBehavior.Forever, BeginTime = begin };
+                foreach (var (t, v) in new[] { (0.0, 0.0), (Math.Max(0, at - 0.04), 0.0), (Math.Min(1, at + 0.02), 0.9), (Math.Min(1, at + 0.2), 0.0), (1.0, 0.0) }.OrderBy(p => p.Item1))
+                    flash.KeyFrames.Add(new LinearDoubleKeyFrame(v, KeyTime.FromPercent(t)));
+                glow.BeginAnimation(System.Windows.Media.Effects.DropShadowEffect.OpacityProperty, flash);
+            }
         }
     }
 
-    private static void Pulse(UIElement el, int delayMs)
+    private static void FadeIn(UIElement el, int delayMs, int ms)
     {
-        var a = new DoubleAnimation(0.35, 1, TimeSpan.FromSeconds(1.4)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, BeginTime = TimeSpan.FromMilliseconds(delayMs), EasingFunction = new SineEase() };
-        el.BeginAnimation(OpacityProperty, a);
+        if (!Motion.On) { el.BeginAnimation(OpacityProperty, null); el.Opacity = 1; return; }
+        el.Opacity = 0;
+        el.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(ms)) { BeginTime = TimeSpan.FromMilliseconds(delayMs), EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut } });
     }
 
     private static Brush Soft(Brush b, byte alpha) =>
