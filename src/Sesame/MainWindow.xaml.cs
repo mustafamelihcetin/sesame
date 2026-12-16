@@ -269,6 +269,31 @@ public partial class MainWindow : Window, IBridgeHost
         SecHelloTitle.Text = "Windows Hello";
         SecExtTitle.Text = Loc.T("Chrome extension", "Chrome eklentisi");
         SecRecTitle.Text = Loc.T("Recovery code", "Kurtarma kodu");
+        KnowGoodTitle.Text = Loc.T("What Sesame protects", "Sesame neyi korur");
+        KnowRiskTitle.Text = Loc.T("Good to know", "Bilmen gereken");
+        KnowGood.Children.Clear();
+        foreach (var (en, tr) in new[]
+        {
+            ("A stolen vault file can't be opened.", "Çalınan kasa dosyası açılamaz."),
+            ("Nothing is ever sent online.", "Hiçbir şey internete gönderilmez."),
+            ("Other apps can't read Sesame's memory.", "Diğer uygulamalar Sesame'in belleğini okuyamaz."),
+            ("Hidden from screenshots and screen sharing.", "Ekran görüntüsünde ve paylaşımda görünmez."),
+            ("Locks itself when you step away.", "Başından kalkınca kendini kilitler."),
+        })
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
+            var tick = new TextBlock { Text = "\uE73E", FontSize = 12, Width = 22, VerticalAlignment = VerticalAlignment.Center };
+            tick.SetResourceReference(TextBlock.FontFamilyProperty, "IconFont");
+            tick.SetResourceReference(TextBlock.ForegroundProperty, "Success");
+            row.Children.Add(tick);
+            row.Children.Add(new TextBlock { Text = Loc.T(en, tr), FontSize = 13, TextWrapping = TextWrapping.Wrap });
+            KnowGood.Children.Add(row);
+        }
+        KnowRisk.Text = Loc.T(
+            "No password app can stop a virus that is already running on your PC with admin rights: it can see what you type and what is on screen. " +
+            "Keep Windows up to date, use a standard account for daily work, and open Sesame with Windows Hello so your master password is never typed.",
+            "Hiçbir parola uygulaması, bilgisayarında zaten yönetici yetkisiyle çalışan bir virüsü durduramaz: yazdığını ve ekrandakini görebilir. " +
+            "Windows'u güncel tut, günlük işler için standart hesap kullan ve Sesame'i Windows Hello ile aç; böylece ana parolan hiç yazılmaz.");
         SecUsbTitle.Text = Loc.T("Automatic USB backup", "USB'ye otomatik yedek");
         UsbOff.Content = Loc.T("Turn off", "Kapat");
         RecPrint.Content = Loc.T("Print", "Yazdır");
@@ -1591,6 +1616,9 @@ public partial class MainWindow : Window, IBridgeHost
                     if (SystemChecks.AddFirewallRule()) ShowToast(Loc.T("Firewall rule added", "Güvenlik duvarı kuralı eklendi"));
                     else ShowToast(Loc.T("Rule not added.", "Kural eklenmedi."), problem: true);
                 }),
+            new(Loc.T("Sesame's memory is shut to other apps", "Sesame'in belleği diğer uygulamalara kapalı"),
+                Loc.T("Other programs can't read your passwords from it.", "Başka programlar parolalarını buradan okuyamaz."),
+                App.Guarded, "", null),
             new(Loc.T("Memory integrity", "Bellek bütünlüğü"),
                 Loc.T("Blocks bad drivers.", "Kötü sürücüleri engeller."),
                 SystemChecks.MemoryIntegrityOn(), Loc.T("Open setting", "Ayarı aç"), () => SystemChecks.Open("windowsdefender://coreisolation")),

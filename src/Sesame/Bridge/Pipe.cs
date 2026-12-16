@@ -61,12 +61,7 @@ internal static class Pipe
     public static bool ClientIsUs(NamedPipeServerStream s)
     {
         if (!GetNamedPipeClientProcessId(s.SafePipeHandle.DangerousGetHandle(), out uint pid)) return false;
-        try
-        {
-            using var p = Process.GetProcessById((int)pid);
-            return string.Equals(p.MainModule?.FileName, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase);
-        }
-        catch { return false; }
+        return string.Equals(ProcessGuard.ImagePath(pid), Environment.ProcessPath, StringComparison.OrdinalIgnoreCase);
     }
 
     [DllImport("kernel32.dll", SetLastError = true)]

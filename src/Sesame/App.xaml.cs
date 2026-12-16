@@ -15,6 +15,7 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        Guarded = ProcessGuard.Apply(); // other programs can't read Sesame's memory
 
         // Chrome starts us as its native-messaging host: no window, just relay.
         if (e.Args.Length > 0 && e.Args[0].StartsWith("chrome-extension://", StringComparison.Ordinal))
@@ -95,6 +96,8 @@ public partial class App : Application
     private void Set(string key, Color c) => Resources[key] = new SolidColorBrush(c);
 
     public static bool IsLight => IsLightTheme();
+    /// <summary>True when other programs were shut out of Sesame's memory at start.</summary>
+    public static bool Guarded { get; private set; }
 
     private static bool IsLightTheme() =>
         Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1) is int v && v != 0;
