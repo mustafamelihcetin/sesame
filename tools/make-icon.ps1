@@ -36,8 +36,8 @@ function New-Frame([int]$size) {
     $g.Clear([System.Drawing.Color]::Transparent)
     $tiny = $size -le 24
 
-    $m = [single]($s * 0.02); $w = [single]($s - 2 * $m)
-    $sq = Squircle $m $w ([single]($s * 0.46))
+    $m = [single]($s * 0.01); $w = [single]($s - 2 * $m)
+    $sq = Squircle $m $w ([single]($s * 0.45))
     $rect = New-Object System.Drawing.RectangleF 0, 0, $s, $s
     $bg = New-Object System.Drawing.Drawing2D.LinearGradientBrush $rect, (C 255 72 178 166), (C 255 18 92 86), 60
     $g.FillPath($bg, $sq)
