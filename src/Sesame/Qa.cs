@@ -42,6 +42,13 @@ internal static class Qa
             w.QaPage(page);
             await Settle(page == "security" ? 1600 : 1300);
             Shot(w, Path.Combine(outDir, $"{n}-{page}.png"));
+            if (page == "security")
+            {
+                await w.QaMakeRecovery();
+                await Settle(900);
+                Shot(w, Path.Combine(outDir, "5b-recovery.png"));
+                w.QaRecoveryDone();
+            }
         }
         w.Width = 900; w.QaPage("vault");
         await Settle();
@@ -49,6 +56,11 @@ internal static class Qa
         w.Width = 1180; w.LockNow();
         await Settle();
         Shot(w, Path.Combine(outDir, "8-locked.png"));
+        w.QaForgot();
+        await Settle();
+        Shot(w, Path.Combine(outDir, "8b-recover.png"));
+        bool ok = await w.QaRecover("Yeni-Ana-Parola-2026");
+        File.WriteAllText(Path.Combine(outDir, "recover-result.txt"), ok ? "unlocked" : "FAILED");
         w.Quit();
     }
 

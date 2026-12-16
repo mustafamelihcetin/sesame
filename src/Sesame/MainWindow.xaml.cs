@@ -3,6 +3,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -24,6 +25,8 @@ public partial class MainWindow : Window, IBridgeHost
         : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Sesame");
     private static readonly string VaultPath = Path.Combine(Dir, "vault.sesame");
     private static readonly string KeyPath = Path.Combine(Dir, "vault.skey");
+    private static readonly string RecoveryPath = Path.Combine(Dir, "vault.recovery");
+    private bool _recovering;
     private static readonly string ExtensionDir = Path.Combine(Dir, "chrome-extension");
     private static readonly TimeSpan IdleLock = TimeSpan.FromMinutes(2);
     /// <summary>Away from Sesame (another window in front) this long, and the vault locks.</summary>
@@ -124,6 +127,23 @@ public partial class MainWindow : Window, IBridgeHost
         if (SecureClipboard.CopySecret(PasswordGenerator.Generate())) _tray?.Notify(Loc.T("New password copied — clears in 20 s", "Yeni parola kopyalandı — 20 sn sonra silinir"));
     }
 
+    internal async Task QaMakeRecovery()
+    {
+        OnRecMake(this, new RoutedEventArgs());
+        while (!RecMake.IsEnabled || RecShow.Visibility != Visibility.Visible) await Task.Delay(100);
+        _qaCode = RecCodeText.Text;
+    }
+    private string _qaCode = "";
+    internal void QaRecoveryDone() => OnRecDone(this, new RoutedEventArgs());
+    internal void QaForgot() => OnForgot(this, new RoutedEventArgs());
+    internal async Task<bool> QaRecover(string newPwd)
+    {
+        RecoverCode.Text = _qaCode.ToLowerInvariant().Replace("-", " ");
+        Master.Password = Confirm.Password = newPwd;
+        await Recover();
+        return _vault is not null && Vault.Open(VaultPath, newPwd, KeyFile.Read(KeyPath)) is { } v && v.Entries.Count > 0;
+    }
+
     internal Vault QaOpenOrCreate(string password, Action<Vault> seed)
     {
         Vault v;
@@ -132,7 +152,8 @@ public partial class MainWindow : Window, IBridgeHost
             Directory.CreateDirectory(Dir);
             var key = KeyFile.Generate();
             KeyFile.Write(KeyPath, key);
-            v = Vault.Create(VaultPath, password, key);
+            // Lightest allowed cost: QA renders must not load the machine (real vaults keep the 1 GiB default).
+            v = Vault.Create(VaultPath, password, key, new KdfParams(19 * 1024, 2, 1));
             seed(v);
         }
         else v = Vault.Open(VaultPath, password, KeyFile.Read(KeyPath));
@@ -234,6 +255,13 @@ public partial class MainWindow : Window, IBridgeHost
                               "Sesame hiç internete çıkmaz. Bu ayarlar parolalarını korur.");
         SecHelloTitle.Text = "Windows Hello";
         SecExtTitle.Text = Loc.T("Chrome extension", "Chrome eklentisi");
+        SecRecTitle.Text = Loc.T("Recovery code", "Kurtarma kodu");
+        RecPrint.Content = Loc.T("Print", "Yazdır");
+        RecDone.Content = Loc.T("I saved it", "Sakladım");
+        RecShowHint.Text = Loc.T("Write it down or print it. Keep it away from this PC. It's shown only once.",
+                                 "Yaz ya da yazdır. Bu bilgisayardan uzakta sakla. Yalnız bir kez gösterilir.");
+        CodeLabel.Text = Loc.T("Recovery code", "Kurtarma kodu");
+        ForgotLink.Content = Loc.T("Forgot your password?", "Parolanı mı unuttun?");
         SecPwdTitle.Text = Loc.T("Change master password", "Ana parolayı değiştir");
         LCur.Text = Loc.T("Current password", "Şu anki parola");
         LNew1.Text = Loc.T("New password", "Yeni parola");
@@ -262,10 +290,14 @@ public partial class MainWindow : Window, IBridgeHost
     private void ShowLock()
     {
         bool first = FirstRun;
+        if (_recovering && !first) { ShowRecover(); return; }
+        RecoverRow.Visibility = Visibility.Collapsed;
+        ForgotLink.Visibility = !first && File.Exists(RecoveryPath) ? Visibility.Visible : Visibility.Collapsed;
+        ForgotLink.Content = Loc.T("Forgot your password?", "Parolanı mı unuttun?");
         LockTitle.Text = first ? Loc.T("Create your vault", "Kasanı oluştur") : Loc.T("Sesame is locked", "Sesame kilitli");
         LockHint.Text = first
-            ? Loc.T("Pick a long master password. A few random words work well.\nIt can't be recovered, so don't lose it.",
-                    "Uzun bir ana parola seç. Birkaç rastgele kelime iyi olur.\nKurtarılamaz, unutma.")
+            ? Loc.T("Pick a long master password. A few random words work well.\nIf you forget it, only a recovery code gets you back in.",
+                    "Uzun bir ana parola seç. Birkaç rastgele kelime iyi olur.\nUnutursan yalnız kurtarma kodu açar.")
             : HelloEnabled && !HelloAllowedNow && _helloSupported
                 ? Loc.T("Weekly check: type your master password.", "Haftalık kontrol: ana parolanı yaz.")
                 : Loc.T("Enter your master password.", "Ana parolanı yaz.");
@@ -288,6 +320,123 @@ public partial class MainWindow : Window, IBridgeHost
         Motion.FadeUp(LockCard, 60, 18, 480);
         Motion.Breathe(LockGlow);
         Master.Focus();
+    }
+
+    private void ShowRecover()
+    {
+        LockTitle.Text = Loc.T("Recover your vault", "Kasanı kurtar");
+        LockHint.Text = Loc.T("Type your recovery code, then pick a new master password.",
+                              "Kurtarma kodunu yaz, sonra yeni bir ana parola seç.");
+        PwdLabel.Text = Loc.T("New master password", "Yeni ana parola");
+        ConfirmLabel.Text = Loc.T("Type it again", "Tekrar yaz");
+        RecoverRow.Visibility = ConfirmRow.Visibility = Visibility.Visible;
+        HelloButton.Visibility = Visibility.Collapsed;
+        UnlockButton.Content = Loc.T("Set new password", "Yeni parolayı kaydet");
+        UnlockButton.Style = (Style)FindResource("PrimaryButton");
+        ForgotLink.Content = Loc.T("Back", "Geri");
+        ForgotLink.Visibility = Visibility.Visible;
+        LockError.Visibility = Working.Visibility = Visibility.Collapsed;
+        UnlockButton.IsEnabled = true;
+        RecoverCode.Focus();
+    }
+
+    private void OnForgot(object sender, RoutedEventArgs e)
+    {
+        _recovering = !_recovering;
+        Master.Clear(); Confirm.Clear(); RecoverCode.Clear();
+        ShowLock();
+    }
+
+    private async Task Recover()
+    {
+        string code = Recovery.Normalize(RecoverCode.Text), pwd = Master.Password;
+        if (code.Length != 24) { Fail(Loc.T("The code has 24 letters and digits.", "Kod 24 harf ve rakamdan oluşur.")); return; }
+        if (pwd != Confirm.Password) { Fail(Loc.T("The two passwords don't match.", "İki parola aynı değil.")); return; }
+        if (pwd.Length < 12) { Fail(Loc.T("At least 12 characters.", "En az 12 karakter.")); return; }
+        Busy(Loc.T("Recovering…", "Kurtarılıyor…"));
+        try
+        {
+            var v = await Task.Run(() =>
+            {
+                var vault = Recovery.Open(VaultPath, File.ReadAllBytes(RecoveryPath), code);
+                byte[] key = KeyFile.Generate();
+                vault.ChangeCredentials(pwd, key);
+                KeyFile.Write(KeyPath, key);
+                return vault;
+            });
+            RecoverCode.Clear(); Master.Clear(); Confirm.Clear();
+            _recovering = false;
+            _settings.LastPasswordUnlock = DateTimeOffset.UtcNow;
+            _settings.Save(Dir);
+            Opened(v);
+            ShowToast(Loc.T("New password set. Back up again: your key file changed.",
+                            "Yeni parola kaydedildi. Yeniden yedekle: anahtar dosyan değişti."), 8);
+        }
+        catch (WrongCredentialsException) { Fail(Loc.T("That code isn't right. Check it and try again.", "Kod doğru değil. Kontrol edip tekrar dene.")); Motion.Shake(LockCard); }
+        catch (Exception ex) { Fail(ex.Message); }
+        finally { NotBusy(); }
+    }
+
+    // ── Recovery code (Security page) ──────────────────────────────────────
+
+    private void FillRecovery()
+    {
+        bool has = File.Exists(RecoveryPath);
+        SecRecText.Text = has
+            ? Loc.T($"Ready, made {File.GetLastWriteTime(RecoveryPath):d}. Opens Sesame if you forget your password.",
+                    $"Hazır, {File.GetLastWriteTime(RecoveryPath):d} tarihli. Parolanı unutursan Sesame'i açar.")
+            : Loc.T("Forgot your password? A printed code gets you back in.", "Parolanı unutursan basılı bir kod seni geri sokar.");
+        RecMake.Content = has ? Loc.T("Make a new code", "Yeni kod oluştur") : Loc.T("Create code", "Kod oluştur");
+        RecMake.Style = (Style)FindResource(has ? typeof(Button) : "PrimaryButton");
+    }
+
+    private async void OnRecMake(object sender, RoutedEventArgs e)
+    {
+        if (_vault is null) return;
+        if (File.Exists(RecoveryPath) && Dialog.Show(this,
+                Loc.T("Make a new recovery code?\n\nYour old code stops working.", "Yeni kurtarma kodu oluşturulsun mu?\n\nEski kodun artık çalışmaz."),
+                "Sesame", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No,
+                yes: Loc.T("Make new code", "Yeni kod oluştur"), no: Loc.T("Cancel", "Vazgeç")) != MessageBoxResult.Yes) return;
+        RecMake.IsEnabled = false;
+        var vault = _vault;
+        try
+        {
+            string code = Recovery.NewCode();
+            byte[] blob = await Task.Run(() => Recovery.Seal(vault, code));
+            string tmp = RecoveryPath + ".tmp";
+            File.WriteAllBytes(tmp, blob);
+            File.Move(tmp, RecoveryPath, overwrite: true);
+            RecCodeText.Text = code;
+            RecShow.Visibility = Visibility.Visible;
+            FillSecurity();
+            UpdateLayout();
+            RecShow.BringIntoView();
+            Motion.FadeUp(RecShow, 0, 8, 300);
+        }
+        catch (Exception ex) { ShowToast(ex.Message, 5, problem: true); }
+        finally { RecMake.IsEnabled = true; }
+    }
+
+    private void OnRecDone(object sender, RoutedEventArgs e)
+    {
+        RecCodeText.Text = "";
+        RecShow.Visibility = Visibility.Collapsed;
+        FillSecurity();
+    }
+
+    private void OnRecPrint(object sender, RoutedEventArgs e)
+    {
+        var pd = new PrintDialog();
+        if (pd.ShowDialog() != true) return;
+        var doc = new FlowDocument { PagePadding = new Thickness(72), FontFamily = new FontFamily("Segoe UI"), ColumnWidth = double.PositiveInfinity };
+        doc.Blocks.Add(new Paragraph(new Run(Loc.T("Sesame recovery code", "Sesame kurtarma kodu"))) { FontSize = 26, FontWeight = FontWeights.SemiBold });
+        doc.Blocks.Add(new Paragraph(new Run(RecCodeText.Text)) { FontFamily = new FontFamily("Consolas"), FontSize = 30, Margin = new Thickness(0, 24, 0, 24) });
+        doc.Blocks.Add(new Paragraph(new Run(Loc.T(
+            $"Made {DateTime.Now:d} on {Environment.MachineName}.\nIf you forget your master password, open Sesame, choose \"Forgot your password?\" and type this code.\nKeep this page somewhere safe, away from the computer. Anyone with it and your PC can open your vault.",
+            $"{DateTime.Now:d} tarihinde {Environment.MachineName} üzerinde oluşturuldu.\nAna parolanı unutursan Sesame'i aç, \"Parolanı mı unuttun?\" seç ve bu kodu yaz.\nBu sayfayı bilgisayardan uzakta, güvenli bir yerde sakla. Bu sayfaya ve bilgisayarına erişen kasanı açabilir.")))
+            { FontSize = 14 });
+        try { pd.PrintDocument(((IDocumentPaginatorSource)doc).DocumentPaginator, "Sesame"); }
+        catch (Exception ex) { ShowToast(Loc.T("Couldn't print: ", "Yazdırılamadı: ") + ex.Message, 5, problem: true); }
     }
 
     private void FillTrustRows()
@@ -315,6 +464,7 @@ public partial class MainWindow : Window, IBridgeHost
 
     private async void OnUnlock(object sender, RoutedEventArgs e)
     {
+        if (_recovering && !FirstRun) { await Recover(); return; }
         string pwd = Master.Password;
         bool first = FirstRun;
         if (pwd.Length == 0) { Fail(Loc.T("Type your master password.", "Ana parolanı yaz.")); return; }
@@ -346,6 +496,12 @@ public partial class MainWindow : Window, IBridgeHost
             if (first)
             {
                 ShowToast(Loc.T("Vault ready. Back it up to a USB stick.", "Kasa hazır. Bir USB belleğe yedekle."), 5);
+                await Task.Delay(700);
+                if (Dialog.Show(this, Loc.T("Create a recovery code?\n\nIf you ever forget your password, a printed code gets you back in.",
+                                            "Kurtarma kodu oluşturulsun mu?\n\nParolanı unutursan basılı bir kod seni geri sokar."),
+                        "Sesame", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.Yes,
+                        yes: Loc.T("Create code", "Kod oluştur"), no: Loc.T("Later", "Sonra")) == MessageBoxResult.Yes)
+                { ShowPage("security"); OnRecMake(this, new RoutedEventArgs()); return; }
                 // One gentle offer, once: the extension is what makes Sesame effortless day to day.
                 await Task.Delay(900);
                 if (Dialog.Show(this, Loc.T("Add Sesame to Chrome?\n\nThen logins fill with one click. You can do this later under Security.",
@@ -1177,6 +1333,7 @@ public partial class MainWindow : Window, IBridgeHost
         ExtFolder.Content = paired ? Loc.T("Show again", "Tekrar göster") : Loc.T("Add to Chrome", "Chrome'a ekle");
         ExtFolder.Style = (Style)FindResource(paired ? typeof(Button) : "PrimaryButton");
         ExtUnpair.IsEnabled = paired;
+        FillRecovery();
 
         bool admin = SystemChecks.DailyAccountIsAdmin();
         int sac = SystemChecks.SmartAppControl();
@@ -1200,6 +1357,9 @@ public partial class MainWindow : Window, IBridgeHost
                 admin ? Loc.T("You're an admin. A standard account stops most malware.", "Yönetici hesabındasın. Standart hesap çoğu zararlıyı durdurur.")
                       : Loc.T("Good.", "İyi."),
                 !admin, Loc.T("Manage accounts", "Hesapları yönet"), () => SystemChecks.Open("ms-settings:otherusers")),
+            new(Loc.T("Recovery code", "Kurtarma kodu"),
+                Loc.T("Gets you back in if you forget your password.", "Parolanı unutursan seni geri sokar."),
+                File.Exists(RecoveryPath), Loc.T("Create code", "Kod oluştur"), () => OnRecMake(this, new RoutedEventArgs())),
             new(Loc.T("Recent backup", "Güncel yedek"),
                 _settings.LastBackup is { } b ? Loc.T($"Last: {b.LocalDateTime:d}", $"Son: {b.LocalDateTime:d}") : Loc.T("None yet.", "Henüz yok."),
                 _settings.LastBackup is { } lb && DateTimeOffset.UtcNow - lb < TimeSpan.FromDays(30), Loc.T("Back up", "Yedekle"), () => OnBackup(this, new RoutedEventArgs())),
@@ -1297,6 +1457,7 @@ public partial class MainWindow : Window, IBridgeHost
             Directory.CreateDirectory(target);
             File.Copy(VaultPath, Path.Combine(target, "vault.sesame"), overwrite: true);
             File.Copy(KeyPath, Path.Combine(target, "vault.skey"), overwrite: true);
+            if (File.Exists(RecoveryPath)) File.Copy(RecoveryPath, Path.Combine(target, "vault.recovery"), overwrite: true);
             _settings.LastBackup = DateTimeOffset.UtcNow;
             _settings.Save(Dir);
             Analyze();

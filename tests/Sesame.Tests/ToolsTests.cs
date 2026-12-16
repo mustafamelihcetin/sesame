@@ -221,3 +221,29 @@ public sealed class TrashAndHistoryTests : IDisposable
         Assert.Equal("recent", Assert.Single(again.Trash).Title);
     }
 }
+
+public sealed class RecoveryTests : IDisposable
+{
+    private static readonly Sesame.Core.Crypto.KdfParams Fast = new(19 * 1024, 1, 1);
+    private readonly string _dir = Directory.CreateTempSubdirectory("sesame-test-").FullName;
+    public void Dispose() => Directory.Delete(_dir, recursive: true);
+
+    [Fact]
+    public void Recovery_code_opens_without_password_or_key_file()
+    {
+        string path = Path.Combine(_dir, "v.sesame");
+        string code = Sesame.Core.Vault.Recovery.NewCode();
+        byte[] blob;
+        using (var v = Sesame.Core.Vault.Vault.Create(path, "pw", Sesame.Core.Crypto.KeyFile.Generate(), Fast))
+        {
+            v.Add(new Sesame.Core.Vault.Entry { Title = "a" }, "secret");
+            v.Save();
+            blob = Sesame.Core.Vault.Recovery.Seal(v, code);
+        }
+        Assert.Matches("^([A-Z2-9]{4}-){5}[A-Z2-9]{4}$", code);
+        // typed loosely: lower case, spaces instead of dashes
+        using (var r = Sesame.Core.Vault.Recovery.Open(path, blob, code.ToLowerInvariant().Replace('-', ' ')))
+            Assert.Equal("secret", r.RevealPassword(r.Entries[0]));
+        Assert.Throws<Sesame.Core.Vault.WrongCredentialsException>(() => Sesame.Core.Vault.Recovery.Open(path, blob, Sesame.Core.Vault.Recovery.NewCode()));
+    }
+}

@@ -105,6 +105,10 @@
                     </Image>
                     <TextBlock x:Name="LockTitle" Style="{StaticResource Title}" HorizontalAlignment="Center" Margin="0,18,0,4" TextAlignment="Center" />
                     <TextBlock x:Name="LockHint" Style="{StaticResource Caption}" FontSize="13" HorizontalAlignment="Center" TextAlignment="Center" Margin="0,0,0,24" />
+                    <StackPanel x:Name="RecoverRow" Visibility="Collapsed" Margin="0,0,0,12">
+                        <TextBlock x:Name="CodeLabel" Style="{StaticResource Caption}" Margin="0,0,0,6" />
+                        <TextBox x:Name="RecoverCode" Height="36" FontFamily="Consolas" FontSize="15" CharacterCasing="Upper" VerticalContentAlignment="Center" KeyDown="OnMasterKey" />
+                    </StackPanel>
                     <TextBlock x:Name="PwdLabel" Style="{StaticResource Caption}" Margin="0,0,0,6" />
                     <PasswordBox x:Name="Master" Height="36" KeyDown="OnMasterKey" />
                     <StackPanel x:Name="ConfirmRow">
@@ -120,6 +124,8 @@
                         </StackPanel>
                     </Button>
                     <TextBlock x:Name="Working" Style="{StaticResource Caption}" HorizontalAlignment="Center" Margin="0,12,0,0" Visibility="Collapsed" />
+                    <Button x:Name="ForgotLink" Click="OnForgot" HorizontalAlignment="Center" Margin="0,10,0,0" Padding="8,4" Background="Transparent" BorderThickness="0"
+                            Foreground="{DynamicResource Accent}" Cursor="Hand" Visibility="Collapsed" />
                     <!-- The promise, where everyone sees it first. -->
                     <Border Height="1" Margin="0,24,0,16" Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
                     <StackPanel x:Name="TrustRows" />
@@ -572,6 +578,26 @@
                                     <TextBlock Style="{StaticResource Icon}" Text="&#xE8D7;" FontSize="18" Foreground="{DynamicResource Accent}" Margin="0,0,14,0" VerticalAlignment="Center" />
                                     <TextBlock x:Name="SecHelloText" TextWrapping="Wrap" VerticalAlignment="Center" />
                                 </DockPanel>
+                            </Border>
+
+                            <TextBlock x:Name="SecRecTitle" Style="{StaticResource Section}" />
+                            <Border Style="{StaticResource Card}" Padding="18,14">
+                                <StackPanel>
+                                    <DockPanel>
+                                        <Button x:Name="RecMake" DockPanel.Dock="Right" Click="OnRecMake" VerticalAlignment="Center" Margin="16,0,0,0" />
+                                        <TextBlock Style="{StaticResource Icon}" Text="&#xEA18;" FontSize="18" Foreground="{DynamicResource Accent}" Margin="0,0,14,0" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="SecRecText" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                    </DockPanel>
+                                    <StackPanel x:Name="RecShow" Visibility="Collapsed" Margin="32,14,0,0">
+                                        <TextBox x:Name="RecCodeText" IsReadOnly="True" FontFamily="Consolas" FontSize="20" HorizontalAlignment="Left" Padding="10,6"
+                                                 AutomationProperties.Name="Recovery code" />
+                                        <TextBlock x:Name="RecShowHint" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,8,0,0" />
+                                        <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                                            <Button x:Name="RecPrint" Style="{StaticResource PrimaryButton}" Click="OnRecPrint" />
+                                            <Button x:Name="RecDone" Click="OnRecDone" Margin="8,0,0,0" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </StackPanel>
                             </Border>
 
                             <TextBlock x:Name="SecExtTitle" Style="{StaticResource Section}" />
