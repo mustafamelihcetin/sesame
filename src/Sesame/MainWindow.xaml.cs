@@ -137,6 +137,14 @@ public partial class MainWindow : Window, IBridgeHost
     }
     private string _qaCode = "";
     internal void QaRecoveryDone() => OnRecDone(this, new RoutedEventArgs());
+    internal void QaExplain(int topic, int step)
+    {
+        if (Explainer.Current?.Parent is Panel p) p.Children.Remove(Explainer.Current);
+        if (topic < 0) return;
+        var (t, st) = topic switch { 0 => (Explainers.HowTitle, Explainers.How), 1 => (Explainers.TrustTitle, Explainers.Trust), 2 => (Explainers.RiskTitle, Explainers.Risks), _ => (Explainers.ExtTitle, Explainers.Extension) };
+        Explainer.Show(Root, t, st);
+        Dispatcher.BeginInvoke(() => Explainer.Current?.GoTo(step), System.Windows.Threading.DispatcherPriority.Loaded);
+    }
     internal void QaForgot() => OnForgot(this, new RoutedEventArgs());
     internal async Task<bool> QaRecover(string newPwd)
     {
@@ -270,6 +278,12 @@ public partial class MainWindow : Window, IBridgeHost
         SecExtTitle.Text = Loc.T("Chrome extension", "Chrome eklentisi");
         SecRecTitle.Text = Loc.T("Recovery code", "Kurtarma kodu");
         KnowGoodTitle.Text = Loc.T("What Sesame protects", "Sesame neyi korur");
+        HowLink.Content = SecHowBtn.Content = Loc.T("How it works", "Nasıl çalışır");
+        SecTrustBtn.Content = Loc.T("Why trust it", "Neden güvenilir");
+        RiskLink.Content = SecRiskBtn.Content = Loc.T("Risks and responsibility", "Riskler ve sorumluluk");
+        ExtHowLink.Content = Loc.T("How does it work?", "Nasıl çalışır?");
+        AcceptText.Text = Loc.T("I understand Sesame comes without warranty and that only I can recover my vault.",
+                                "Sesame'in garantisiz sunulduğunu ve kasamı yalnız benim kurtarabileceğimi anlıyorum.");
         KnowRiskTitle.Text = Loc.T("Good to know", "Bilmen gereken");
         KnowGood.Children.Clear();
         foreach (var (en, tr) in new[]
@@ -344,6 +358,7 @@ public partial class MainWindow : Window, IBridgeHost
         PwdLabel.Text = Loc.T("Master password", "Ana parola");
         ConfirmLabel.Text = Loc.T("Type it again", "Tekrar yaz");
         ConfirmRow.Visibility = first ? Visibility.Visible : Visibility.Collapsed;
+        AcceptTerms.Visibility = first ? Visibility.Visible : Visibility.Collapsed;
         HelloButton.Visibility = !first && HelloAllowedNow ? Visibility.Visible : Visibility.Collapsed;
         UnlockButton.Content = first ? Loc.T("Create vault", "Kasayı oluştur") : Loc.T("Unlock", "Kilidi aç");
         // With Windows Hello on, it is the main way in; the password stays one click away.
@@ -479,6 +494,13 @@ public partial class MainWindow : Window, IBridgeHost
         catch (Exception ex) { ShowToast(Loc.T("Couldn't print: ", "Yazdırılamadı: ") + ex.Message, 5, problem: true); }
     }
 
+    // ── Explainers ─────────────────────────────────────────────────────────
+
+    private void OnExplainHow(object sender, RoutedEventArgs e) => Explainer.Show(Root, Explainers.HowTitle, Explainers.How);
+    private void OnExplainTrust(object sender, RoutedEventArgs e) => Explainer.Show(Root, Explainers.TrustTitle, Explainers.Trust);
+    private void OnExplainRisks(object sender, RoutedEventArgs e) => Explainer.Show(Root, Explainers.RiskTitle, Explainers.Risks);
+    private void OnExplainExt(object sender, RoutedEventArgs e) => Explainer.Show(Root, Explainers.ExtTitle, Explainers.Extension);
+
     private void FillTrustRows()
     {
         TrustRows.Children.Clear();
@@ -512,6 +534,7 @@ public partial class MainWindow : Window, IBridgeHost
         {
             if (pwd != Confirm.Password) { Fail(Loc.T("The two passwords don't match.", "İki parola aynı değil.")); return; }
             if (pwd.Length < 12) { Fail(Loc.T("At least 12 characters.", "En az 12 karakter.")); return; }
+            if (AcceptTerms.IsChecked != true) { Fail(Loc.T("Please read Risks and responsibility, then tick the box.", "Riskler ve sorumluluk bölümünü oku, sonra kutuyu işaretle.")); AcceptTerms.Focus(); return; }
         }
 
         Busy(first ? Loc.T("Creating your vault…", "Kasan oluşturuluyor…") : Loc.T("Unlocking…", "Kilit açılıyor…"));

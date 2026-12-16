@@ -115,6 +115,9 @@
                         <TextBlock x:Name="ConfirmLabel" Style="{StaticResource Caption}" Margin="0,12,0,6" />
                         <PasswordBox x:Name="Confirm" Height="40" KeyDown="OnMasterKey" />
                     </StackPanel>
+                    <CheckBox x:Name="AcceptTerms" Margin="0,16,0,0" Visibility="Collapsed">
+                        <TextBlock x:Name="AcceptText" TextWrapping="Wrap" FontSize="12" />
+                    </CheckBox>
                     <TextBlock x:Name="LockError" Foreground="{DynamicResource Critical}" FontSize="12" Margin="0,10,0,0" TextWrapping="Wrap" Visibility="Collapsed" />
                     <Button x:Name="UnlockButton" Style="{StaticResource PrimaryButton}" Click="OnUnlock" Margin="0,20,0,0" HorizontalAlignment="Stretch" Height="36" />
                     <Button x:Name="HelloButton" Click="OnHelloUnlock" Margin="0,8,0,0" HorizontalAlignment="Stretch" Height="36" Visibility="Collapsed">
@@ -129,6 +132,11 @@
                     <!-- The promise, where everyone sees it first. -->
                     <Border Height="1" Margin="0,24,0,16" Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
                     <StackPanel x:Name="TrustRows" />
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,12,0,0">
+                        <Button x:Name="HowLink" Style="{StaticResource LinkButton}" Click="OnExplainHow" />
+                        <TextBlock Text="·" Margin="10,0" VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                        <Button x:Name="RiskLink" Style="{StaticResource LinkButton}" Click="OnExplainRisks" />
+                    </StackPanel>
                 </StackPanel>
             </Border>
         </Grid>
@@ -612,6 +620,7 @@
                             <Border Style="{StaticResource Card}" Padding="20,18" Margin="0,20,0,0">
                                 <Grid>
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="24" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                                     <StackPanel>
                                         <TextBlock x:Name="KnowGoodTitle" FontWeight="SemiBold" Margin="0,0,0,10" />
                                         <StackPanel x:Name="KnowGood" />
@@ -620,6 +629,11 @@
                                         <TextBlock x:Name="KnowRiskTitle" FontWeight="SemiBold" Margin="0,0,0,10" />
                                         <TextBlock x:Name="KnowRisk" TextWrapping="Wrap" FontSize="13" LineHeight="20" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                     </StackPanel>
+                                    <WrapPanel Grid.Row="1" Grid.ColumnSpan="3" Margin="0,16,0,0">
+                                        <Button x:Name="SecHowBtn" Click="OnExplainHow" Margin="0,0,8,0" />
+                                        <Button x:Name="SecTrustBtn" Click="OnExplainTrust" Margin="0,0,8,0" />
+                                        <Button x:Name="SecRiskBtn" Click="OnExplainRisks" />
+                                    </WrapPanel>
                                 </Grid>
                             </Border>
 
@@ -677,7 +691,10 @@
                                         <Button x:Name="ExtUnpair" Click="OnExtUnpair" Margin="8,0,0,0" />
                                     </StackPanel>
                                     <TextBlock Style="{StaticResource Icon}" Text="&#xE774;" FontSize="18" Foreground="{DynamicResource Accent}" Margin="0,0,14,0" VerticalAlignment="Center" />
-                                    <TextBlock x:Name="SecExtText" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock x:Name="SecExtText" TextWrapping="Wrap" />
+                                        <Button x:Name="ExtHowLink" Style="{StaticResource LinkButton}" Click="OnExplainExt" HorizontalAlignment="Left" Margin="0,4,0,0" />
+                                    </StackPanel>
                                 </DockPanel>
                             </Border>
 
