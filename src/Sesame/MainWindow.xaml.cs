@@ -55,7 +55,7 @@ public partial class MainWindow : Window, IBridgeHost
 
         _idle.Tick += (_, _) => { if (_vault is not null && Idle() > IdleLock) Lock(); };
         _idle.Start();
-        _toastTimer.Tick += (_, _) => { Toast.Visibility = Visibility.Collapsed; _toastTimer.Stop(); };
+        _toastTimer.Tick += (_, _) => { Toast.Visibility = Visibility.Collapsed; _toastAction = null; _toastTimer.Stop(); };
         SystemEvents.SessionSwitch += OnSessionSwitch;
         SystemEvents.PowerModeChanged += OnPowerMode;
 
@@ -542,6 +542,8 @@ public partial class MainWindow : Window, IBridgeHost
             new("gen", "\uE895", Loc.T("Generator", "Parola üretici"), ""),
             new("security", "\uEA18", Loc.T("Security", "Güvenlik"), ""),
         };
+        if (_vault.Trash.Count > 0) items.Add(new("trash", "\uE74D", Loc.T("Trash", "Çöp kutusu"), _vault.Trash.Count.ToString()));
+        else if (_page == "trash") _page = "vault";
         bool narrow = RailColumn.Width.Value < 100;
         foreach (var i in items) i.Narrow = narrow;
         Nav.ItemsSource = items;
@@ -570,12 +572,99 @@ public partial class MainWindow : Window, IBridgeHost
         HealthPage.Visibility = key == "health" ? Visibility.Visible : Visibility.Collapsed;
         GenPage.Visibility = key == "gen" ? Visibility.Visible : Visibility.Collapsed;
         SecurityView.Visibility = key == "security" ? Visibility.Visible : Visibility.Collapsed;
+        TrashPage.Visibility = key == "trash" ? Visibility.Visible : Visibility.Collapsed;
+        if (key == "trash") FillTrash();
         if (vault && _favOnly != (key == "fav")) { _favOnly = key == "fav"; Refresh(_current); }
         if (key == "security") FillSecurity();
-        Motion.FadeUp(key switch { "health" => HealthPage, "gen" => GenPage, "security" => SecurityView, _ => VaultPage }, 0, 8, 260);
+        Motion.FadeUp(key switch { "health" => HealthPage, "gen" => GenPage, "security" => SecurityView, "trash" => TrashPage, _ => VaultPage }, 0, 8, 260);
         if (key == "gen" && _generated.Length == 0) NewGenerated();
         if (Nav.SelectedItem is not NavRow { } sel || sel.Key != key)
             Nav.SelectedItem = (Nav.ItemsSource as IEnumerable<NavRow>)?.FirstOrDefault(i => i.Key == key);
+    }
+
+    private void FillTrash()
+    {
+        if (_vault is null) return;
+        var rows = _vault.Trash.Select(e => new Row(e, Issue.None)).ToList();
+        TrashList.ItemsSource = rows;
+        TrashHeader.Text = Loc.T("Trash", "Çöp kutusu");
+        TrashSummary.Text = Loc.T("Deleted logins stay here for 30 days, then go for good.", "Silinen kayıtlar 30 gün burada kalır, sonra kalıcı olarak silinir.");
+        EmptyTrash.Content = Loc.T("Empty trash", "Çöp kutusunu boşalt");
+        EmptyTrash.IsEnabled = rows.Count > 0;
+    }
+
+    private void OnRestore(object sender, RoutedEventArgs e)
+    {
+        if (_vault is null || (sender as FrameworkElement)?.Tag is not Row r) return;
+        _vault.Restore(r.Entry); _vault.Save();
+        ShowToast(Loc.T($"{r.Title} is back", $"{r.Title} geri geldi"));
+        Analyze(); FillTrash();
+        if (_vault.Trash.Count == 0) OpenEntry(r.Entry);
+    }
+
+    private void OnPurge(object sender, RoutedEventArgs e)
+    {
+        if (_vault is null || (sender as FrameworkElement)?.Tag is not Row r) return;
+        if (Dialog.Show(this, Loc.T($"Delete {r.Title} for good?\n\nIt can't be brought back.", $"{r.Title} kalıcı olarak silinsin mi?\n\nGeri getirilemez."),
+                "Sesame", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No,
+                yes: Loc.T("Delete for good", "Kalıcı olarak sil"), no: Loc.T("Keep", "Kalsın")) != MessageBoxResult.Yes) return;
+        _vault.Purge(r.Entry); _vault.Save();
+        Analyze(); FillTrash();
+    }
+
+    private void OnEmptyTrash(object sender, RoutedEventArgs e)
+    {
+        if (_vault is null) return;
+        int n = _vault.Trash.Count;
+        if (n == 0 || Dialog.Show(this, Loc.T($"Delete {n} logins for good?\n\nThey can't be brought back.", $"{n} kayıt kalıcı olarak silinsin mi?\n\nGeri getirilemez."),
+                "Sesame", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No,
+                yes: Loc.T("Empty trash", "Çöp kutusunu boşalt"), no: Loc.T("Keep", "Kalsın")) != MessageBoxResult.Yes) return;
+        foreach (var t in _vault.Trash) _vault.Purge(t);
+        _vault.Save();
+        Analyze(); ShowPage("vault");
+    }
+
+    // ── Password history ───────────────────────────────────────────────────
+
+    private void FillHistory(Entry e, bool isNew)
+    {
+        HistoryList.Children.Clear();
+        HistoryList.Visibility = Visibility.Collapsed;
+        HistoryChevron.Text = "\uE76C";
+        int n = isNew ? 0 : e.History.Count;
+        HistoryToggle.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed;
+        HistoryLabel.Text = Loc.T($"Earlier passwords ({n})", $"Önceki parolalar ({n})");
+    }
+
+    private void OnHistoryToggle(object sender, RoutedEventArgs e)
+    {
+        if (_vault is null || _current is null) return;
+        bool open = HistoryList.Visibility != Visibility.Visible;
+        HistoryList.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        HistoryChevron.Text = open ? "\uE70D" : "\uE76C";
+        if (!open || HistoryList.Children.Count > 0) return;
+        foreach (var v in _current.History)
+        {
+            var row = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
+            var copy = new Button { Width = 36, Height = 30, Padding = new Thickness(0), Margin = new Thickness(8, 0, 0, 0) };
+            var glyph = new TextBlock { Text = "\uE8C8", FontSize = 13 };
+            glyph.SetResourceReference(TextBlock.FontFamilyProperty, "IconFont");
+            copy.Content = glyph;
+            ToolTipService.SetToolTip(copy, Loc.T("Copy this password", "Bu parolayı kopyala"));
+            System.Windows.Automation.AutomationProperties.SetName(copy, Loc.T("Copy earlier password", "Önceki parolayı kopyala"));
+            var entry = _current; var version = v;
+            copy.Click += async (_, _) =>
+            {
+                if (_vault is null || !await MayRevealAsync(entry)) return;
+                CopiedToast(SecureClipboard.CopySecret(_vault.RevealHistory(entry, version)), Loc.T("Copied — clears in 20 s", "Kopyalandı — 20 sn sonra silinir"));
+            };
+            DockPanel.SetDock(copy, Dock.Right);
+            row.Children.Add(copy);
+            var t = new TextBlock { Text = "•••••••••••   " + Loc.T($"used until {v.Until.LocalDateTime:d}", $"{v.Until.LocalDateTime:d} tarihine kadar"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+            t.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+            row.Children.Add(t);
+            HistoryList.Children.Add(row);
+        }
     }
 
     private void OnRailCard(object sender, RoutedEventArgs e) => ShowPage("health");
@@ -843,6 +932,7 @@ public partial class MainWindow : Window, IBridgeHost
         UpdateSealedHint();
         FNotes.Text = isNew || _vault is null ? "" : _vault.RevealNotes(e);
         PwdMeta.Text = isNew ? "" : Loc.T($"Last changed {e.PasswordChanged.LocalDateTime:d}", $"Son değişiklik {e.PasswordChanged.LocalDateTime:d}");
+        FillHistory(e, isNew);
         var issue = isNew ? Issue.None : _health?.Of(e) ?? Issue.None;
         IssueText.Text = IssueSentence(issue);
         IssueRow.Visibility = issue == Issue.None ? Visibility.Collapsed : Visibility.Visible;
@@ -903,18 +993,16 @@ public partial class MainWindow : Window, IBridgeHost
     private void OnDelete(object sender, RoutedEventArgs e)
     {
         if (_vault is null || _current is null || _isNew) return;
-        var answer = Dialog.Show(this,
-            Loc.T($"Delete {_current.Title}?\n\nThis can't be undone.", $"{_current.Title} silinsin mi?\n\nGeri alınamaz."),
-            "Sesame", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No,
-            yes: Loc.T("Delete login", "Kaydı sil"), no: Loc.T("Keep", "Kalsın"));
-        if (answer != MessageBoxResult.Yes) return;
-        _vault.Remove(_current);
+        // Deleting moves to the trash, so it needs no question, only a way back.
+        var gone = _current;
+        _vault.Remove(gone);
         _vault.Save();
         _editing = false;
         _current = null;
         ClearDetail();
         Analyze();
-        ShowToast(Loc.T("Deleted", "Silindi"));
+        ShowToast(Loc.T($"{gone.Title} moved to the trash", $"{gone.Title} çöp kutusuna taşındı"), 6,
+            action: (Loc.T("Undo", "Geri al"), () => { if (_vault is null) return; _vault.Restore(gone); _vault.Save(); Analyze(); OpenEntry(gone); }));
     }
 
     private static string IssueSentence(Issue i) => IssueSentence(i, hint: true);
@@ -1276,7 +1364,7 @@ public partial class MainWindow : Window, IBridgeHost
         t.Start();
     }
 
-    private void OnToastClose(object sender, RoutedEventArgs e) { _toastTimer.Stop(); Toast.Visibility = Visibility.Collapsed; }
+    private void OnToastClose(object sender, RoutedEventArgs e) { _toastTimer.Stop(); _toastAction = null; Toast.Visibility = Visibility.Collapsed; }
 
     private void CopiedToast(bool ok, string done)
     {
@@ -1284,9 +1372,21 @@ public partial class MainWindow : Window, IBridgeHost
         else ShowToast(Loc.T("Clipboard busy. Try again.", "Pano meşgul. Tekrar dene."), 3, problem: true);
     }
 
-    private void ShowToast(string text, double seconds = 2.5, bool problem = false)
+    private Action? _toastAction;
+
+    private void OnToastAction(object sender, RoutedEventArgs e)
+    {
+        var a = _toastAction;
+        OnToastClose(sender, e);
+        a?.Invoke();
+    }
+
+    private void ShowToast(string text, double seconds = 2.5, bool problem = false, (string Label, Action Run)? action = null)
     {
         ToastText.Text = text;
+        _toastAction = action?.Run;
+        ToastAction.Content = action?.Label;
+        ToastAction.Visibility = action is null ? Visibility.Collapsed : Visibility.Visible;
         ToastIcon.Text = problem ? "" : "";
         ToastIcon.SetResourceReference(TextBlock.ForegroundProperty, problem ? "Caution" : "Accent");
         Toast.Visibility = Visibility.Visible;
@@ -1335,6 +1435,12 @@ public partial class MainWindow : Window, IBridgeHost
         public string Initial => Entry.Title.Length > 0 ? char.ToUpper(Entry.Title[0]).ToString() : "•";
         public Visibility FavoriteVisibility => Entry.Favorite ? Visibility.Visible : Visibility.Collapsed;
         public string FixLabel => Loc.T("Fix", "Düzelt");
+        public string RestoreLabel => Loc.T("Restore", "Geri getir");
+        public string PurgeLabel => Loc.T("Delete for good", "Kalıcı olarak sil");
+        public string DeletedText => Entry.Deleted is { } d
+            ? Loc.T($"Deleted {d.LocalDateTime:d} · goes for good in {Math.Max(0, 30 - (int)(DateTimeOffset.UtcNow - d).TotalDays)} days",
+                    $"{d.LocalDateTime:d} tarihinde silindi · {Math.Max(0, 30 - (int)(DateTimeOffset.UtcNow - d).TotalDays)} gün sonra kalıcı olarak silinir")
+            : "";
         // Screen readers read list items through ToString.
         public override string ToString() => string.Join(", ", new[] { Title, Subtitle, IssueSentence(issue, hint: false), Entry.Favorite ? Loc.T("favourite", "sık kullanılan") : "" }.Where(x => x.Length > 0));
 

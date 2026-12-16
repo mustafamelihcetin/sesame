@@ -168,3 +168,56 @@ public sealed class ToolsTests : IDisposable
         Assert.Equal(1, host.Shown);
     }
 }
+
+public sealed class TrashAndHistoryTests : IDisposable
+{
+    private static readonly Sesame.Core.Crypto.KdfParams Fast = new(19 * 1024, 1, 1);
+    private readonly string _dir = Directory.CreateTempSubdirectory("sesame-test-").FullName;
+    private readonly byte[] _key = Sesame.Core.Crypto.KeyFile.Generate();
+    private string P => Path.Combine(_dir, "v.sesame");
+    public void Dispose() => Directory.Delete(_dir, recursive: true);
+
+    [Fact]
+    public void Changing_a_password_keeps_the_last_five()
+    {
+        using var v = Sesame.Core.Vault.Vault.Create(P, "pw", _key, Fast);
+        var e = v.Add(new Sesame.Core.Vault.Entry { Title = "a" }, "p0");
+        for (int i = 1; i <= 7; i++) v.Update(e, "p" + i);
+        Assert.Equal(5, e.History.Count);
+        Assert.Equal("p6", v.RevealHistory(e, e.History[0]));
+        Assert.Equal("p2", v.RevealHistory(e, e.History[4]));
+        v.Update(e, newNotes: "n"); // same password: no new history
+        Assert.Equal(5, e.History.Count);
+    }
+
+    [Fact]
+    public void Deleted_logins_go_to_the_trash_and_come_back()
+    {
+        using var v = Sesame.Core.Vault.Vault.Create(P, "pw", _key, Fast);
+        var e = v.Add(new Sesame.Core.Vault.Entry { Title = "a" }, "p");
+        v.Remove(e);
+        Assert.Empty(v.Entries);
+        Assert.Single(v.Trash);
+        v.Restore(e);
+        Assert.Single(v.Entries);
+        Assert.False(v.Purge(e)); // only from the trash
+        v.Remove(e);
+        Assert.True(v.Purge(e));
+        Assert.Empty(v.Trash);
+    }
+
+    [Fact]
+    public void Trash_empties_itself_after_thirty_days()
+    {
+        using (var v = Sesame.Core.Vault.Vault.Create(P, "pw", _key, Fast))
+        {
+            var old = v.Add(new Sesame.Core.Vault.Entry { Title = "old" }, "p");
+            var recent = v.Add(new Sesame.Core.Vault.Entry { Title = "recent" }, "p");
+            v.Remove(old); v.Remove(recent);
+            old.Deleted = DateTimeOffset.UtcNow.AddDays(-31);
+            v.Save();
+        }
+        using var again = Sesame.Core.Vault.Vault.Open(P, "pw", _key);
+        Assert.Equal("recent", Assert.Single(again.Trash).Title);
+    }
+}

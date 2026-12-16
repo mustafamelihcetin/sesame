@@ -367,6 +367,14 @@
                                                 </Button>
                                             </Grid>
                                             <TextBlock x:Name="PwdMeta" Style="{StaticResource Caption}" Margin="0,6,0,0" />
+                                            <!-- Earlier passwords, so a change that went wrong on a site loses nothing. -->
+                                            <Button x:Name="HistoryToggle" Click="OnHistoryToggle" Style="{StaticResource RowButton}" HorizontalAlignment="Left" Margin="-6,6,0,0" Visibility="Collapsed">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock x:Name="HistoryChevron" Style="{StaticResource Icon}" Text="&#xE76C;" FontSize="10" />
+                                                    <TextBlock x:Name="HistoryLabel" FontSize="12" Margin="8,0,0,0" />
+                                                </StackPanel>
+                                            </Button>
+                                            <StackPanel x:Name="HistoryList" Visibility="Collapsed" Margin="0,4,0,0" />
 
                                             <StackPanel x:Name="NotesRow">
                                                 <TextBlock x:Name="LNotes" Style="{StaticResource Caption}" Margin="0,16,0,6" />
@@ -506,6 +514,45 @@
                         </Grid>
                     </ScrollViewer>
 
+                    <!-- ── Trash page ─────────────────────────────────────────── -->
+                    <Grid x:Name="TrashPage" Margin="{DynamicResource PagePad}" Visibility="Collapsed">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                        <DockPanel Margin="0,8,0,16">
+                            <Button x:Name="EmptyTrash" DockPanel.Dock="Right" Click="OnEmptyTrash" VerticalAlignment="Center" />
+                            <StackPanel>
+                                <TextBlock x:Name="TrashHeader" Style="{StaticResource PageHeader}" />
+                                <TextBlock x:Name="TrashSummary" Style="{StaticResource Caption}" FontSize="14" />
+                            </StackPanel>
+                        </DockPanel>
+                        <Border Grid.Row="1" Style="{StaticResource Card}" Padding="0">
+                            <ItemsControl x:Name="TrashList" Focusable="False">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" Padding="16,10">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="44" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                <Border Width="34" Height="34" CornerRadius="9" Background="{Binding TileBrush}" HorizontalAlignment="Left" Opacity="0.7">
+                                                    <TextBlock Text="{Binding Initial}" FontWeight="SemiBold" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{Binding InitialBrush}" />
+                                                </Border>
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="{Binding DeletedText}" Style="{StaticResource Caption}" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Button Content="{Binding RestoreLabel}" Click="OnRestore" Tag="{Binding}" Style="{StaticResource PrimaryButton}" />
+                                                    <Button Click="OnPurge" Tag="{Binding}" Margin="8,0,0,0" Background="Transparent" BorderThickness="0" ToolTip="{Binding PurgeLabel}"
+                                                            AutomationProperties.Name="{Binding PurgeLabel}">
+                                                        <TextBlock Style="{StaticResource Icon}" Text="&#xE74D;" FontSize="13" Foreground="{DynamicResource Critical}" />
+                                                    </Button>
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </Border>
+                    </Grid>
+
                     <!-- ── Security page ──────────────────────────────────────── -->
                     <ScrollViewer x:Name="SecurityView" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
                         <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" MaxWidth="860" /><ColumnDefinition Width="0*" /></Grid.ColumnDefinitions>
@@ -589,6 +636,7 @@
                 <TextBlock x:Name="ToastText" FontSize="13" Margin="10,0,0,0" VerticalAlignment="Center" MaxWidth="560" TextWrapping="Wrap"
                            AutomationProperties.LiveSetting="Polite" />
                 <!-- Problems stay until closed, so they can't vanish unread. -->
+                <Button x:Name="ToastAction" Click="OnToastAction" Margin="14,-4,0,-4" Padding="10,4" Visibility="Collapsed" />
                 <Button x:Name="ToastClose" Click="OnToastClose" Margin="12,-4,-8,-4" Padding="6" Background="Transparent" BorderThickness="0" Visibility="Collapsed">
                     <TextBlock Style="{StaticResource Icon}" Text="&#xE711;" FontSize="11" />
                 </Button>

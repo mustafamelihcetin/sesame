@@ -37,7 +37,7 @@ internal static class Qa
         Shot(w, Path.Combine(outDir, "2b-edit.png"));
         w.QaCancelEdit();
         await Settle();
-        foreach (var (page, n) in new[] { ("health", 3), ("gen", 4), ("security", 5), ("fav", 6) })
+        foreach (var (page, n) in new[] { ("health", 3), ("gen", 4), ("security", 5), ("fav", 6), ("trash", 9) })
         {
             w.QaPage(page);
             await Settle(page == "security" ? 1600 : 1300);
@@ -71,6 +71,10 @@ internal static class Qa
             if (r[0] == "Amazon") e.PasswordChanged = DateTimeOffset.UtcNow.AddYears(-2);
             v.Add(e, r[3]);
         }
+        var gmail = v.Entries.First(e => e.Title == "Gmail");
+        v.Update(gmail, "Eski-Parola-2023!"); v.Update(gmail, "Kuzey-Ruzgari-47!");
+        v.Add(new Entry { Title = "Eski forum", Url = "https://forum.example.org", Username = "ornek" }, "x");
+        v.Remove(v.Entries.First(e => e.Title == "Eski forum"));
         v.Save();
     }
 

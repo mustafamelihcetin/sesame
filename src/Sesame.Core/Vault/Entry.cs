@@ -20,4 +20,17 @@ public sealed class Entry
 
     public byte[] SealedPassword { get; set; } = [];
     public byte[] SealedNotes { get; set; } = [];
+
+    /// <summary>The last few passwords, newest first, still sealed. Kept so a botched change on a site loses nothing.</summary>
+    public List<PasswordVersion> History { get; set; } = [];
+
+    /// <summary>Set when moved to the trash; the entry is purged 30 days later.</summary>
+    public DateTimeOffset? Deleted { get; set; }
+}
+
+/// <summary>A previous password and when it stopped being the current one.</summary>
+public sealed class PasswordVersion
+{
+    public byte[] Sealed { get; set; } = [];
+    public DateTimeOffset Until { get; set; }
 }

@@ -13,7 +13,14 @@ public sealed class Vault : IDisposable
     private byte[] _vaultKey; // pinned, wiped on lock
     private readonly List<Entry> _entries;
 
-    public IReadOnlyList<Entry> Entries => _entries;
+    public const int HistoryLimit = 5;
+    public static readonly TimeSpan TrashKeeps = TimeSpan.FromDays(30);
+
+    /// <summary>Live logins (not in the trash).</summary>
+    public IReadOnlyList<Entry> Entries => _entries.Where(e => e.Deleted is null).ToList();
+
+    /// <summary>Logins in the trash, most recently deleted first.</summary>
+    public IReadOnlyList<Entry> Trash => _entries.Where(e => e.Deleted is not null).OrderByDescending(e => e.Deleted).ToList();
     public string Path => _path;
     public bool IsLocked { get; private set; }
 
@@ -85,6 +92,8 @@ public sealed class Vault : IDisposable
         try { json = Aead.Open(vaultKey, file.Body, file.BodyAad()); }
         catch (CryptographicException) { throw new InvalidDataException("The vault file is damaged or was changed outside Sesame."); }
         var entries = JsonSerializer.Deserialize<List<Entry>>(json) ?? [];
+        // The trash empties itself after 30 days.
+        entries.RemoveAll(e => e.Deleted is { } d && DateTimeOffset.UtcNow - d > TrashKeeps);
         CryptographicOperations.ZeroMemory(json);
         return new Vault(path, file, vaultKey, entries);
     }
@@ -101,12 +110,29 @@ public sealed class Vault : IDisposable
     {
         EnsureOpen();
         if (!_entries.Contains(e)) throw new ArgumentException("Entry is not in this vault.", nameof(e));
-        if (newPassword is not null && newPassword != RevealPassword(e)) e.PasswordChanged = DateTimeOffset.UtcNow;
+        if (newPassword is not null && newPassword != RevealPassword(e))
+        {
+            // Keep the old one (still sealed with this entry's key), newest first.
+            if (e.SealedPassword.Length > 0)
+            {
+                e.History.Insert(0, new PasswordVersion { Sealed = e.SealedPassword, Until = DateTimeOffset.UtcNow });
+                if (e.History.Count > HistoryLimit) e.History.RemoveRange(HistoryLimit, e.History.Count - HistoryLimit);
+            }
+            e.PasswordChanged = DateTimeOffset.UtcNow;
+        }
         SetSecrets(e, newPassword ?? RevealPassword(e), newNotes ?? RevealNotes(e));
         e.Modified = DateTimeOffset.UtcNow;
     }
 
-    public bool Remove(Entry e) { EnsureOpen(); return _entries.Remove(e); }
+    /// <summary>Moves a login to the trash. Nothing is lost until it is purged.</summary>
+    public bool Remove(Entry e) { EnsureOpen(); if (!_entries.Contains(e)) return false; e.Deleted = DateTimeOffset.UtcNow; return true; }
+
+    public void Restore(Entry e) { EnsureOpen(); e.Deleted = null; }
+
+    /// <summary>Deletes for good. Only from the trash.</summary>
+    public bool Purge(Entry e) { EnsureOpen(); return e.Deleted is not null && _entries.Remove(e); }
+
+    public string RevealHistory(Entry e, PasswordVersion v) => Reveal(e, v.Sealed, "password");
 
     public string RevealPassword(Entry e) => Reveal(e, e.SealedPassword, "password");
     public string RevealNotes(Entry e) => e.SealedNotes.Length == 0 ? "" : Reveal(e, e.SealedNotes, "notes");
