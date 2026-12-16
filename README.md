@@ -83,3 +83,7 @@ Ana parola kurtarılamaz.
 ## License
 
 MIT
+
+## Code signing
+
+See [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md).

@@ -1,0 +1,26 @@
+name: build
+# Every release binary is built here, straight from the repository source (required for open-source code signing).
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Test
+        run: dotnet test Sesame.slnx -c Release
+      - name: Publish
+        run: dotnet publish src/Sesame/Sesame.csproj -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -o artifacts/publish
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sesame-unsigned
+          path: artifacts/publish/Sesame.exe
+          if-no-files-found: error
