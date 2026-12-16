@@ -115,8 +115,9 @@ public partial class MainWindow : Window, IBridgeHost
         _away.Stop();
         VaultView.Effect = null;
         Curtain.Visibility = Visibility.Collapsed;
-        if (_vault is null && !FirstRun && HelloAllowedNow && !_helloBusy && LockView.IsVisible)
-            OnHelloUnlock(this, new RoutedEventArgs());
+        // Coming back to a locked Sesame never pops Windows Hello by itself; the button waits, one key away.
+        if (_vault is null && !FirstRun && HelloAllowedNow && !_helloBusy && LockView.IsVisible && HelloButton.IsVisible)
+            HelloButton.Focus();
     }
     private bool _quitting, _toldTray;
 
