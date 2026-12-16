@@ -54,7 +54,7 @@ public sealed class BridgeService(IBridgeHost host)
 
             case "fill":
             {
-                var e = Guid.TryParse((string?)req["id"], out var id) ? vault.Entries.FirstOrDefault(x => x.Id == id) : null;
+                var e = Guid.TryParse((string?)req["id"], out var id) ? vault.Entries.FirstOrDefault(x => x.Id == id && x.Kind == EntryKind.Login) : null;
                 // Re-checked here: the extension's word is never enough.
                 if (e is null || !OriginMatch.Matches(e.Url, url)) return Error("notForThisSite");
                 if (e.Critical && !await host.ConfirmCriticalAsync(e)) return Error("declined");
@@ -100,7 +100,7 @@ public sealed class BridgeService(IBridgeHost host)
     }
 
     private static IEnumerable<Entry> Matching(Vault.Vault v, string url) =>
-        v.Entries.Where(e => OriginMatch.Matches(e.Url, url)).OrderByDescending(e => e.Favorite).ThenBy(e => e.Title);
+        v.Entries.Where(e => e.Kind == EntryKind.Login && OriginMatch.Matches(e.Url, url)).OrderByDescending(e => e.Favorite).ThenBy(e => e.Title);
 
     private static JsonObject Error(string code) => new() { ["ok"] = false, ["error"] = code };
 }

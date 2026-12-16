@@ -7,6 +7,10 @@ namespace Sesame.Core.Vault;
 public sealed class Entry
 {
     public Guid Id { get; init; } = Guid.NewGuid();
+    /// <summary>What this record holds. Older vaults have none, which reads as a login.</summary>
+    public EntryKind Kind { get; set; } = EntryKind.Login;
+    /// <summary>A plain extra field: a card's expiry, an ID's valid-until date.</summary>
+    public string Extra { get; set; } = "";
     public string Title { get; set; } = "";
     public string Url { get; set; } = "";
     public string Username { get; set; } = "";
@@ -22,6 +26,8 @@ public sealed class Entry
     public byte[] SealedNotes { get; set; } = [];
     /// <summary>Two-factor secret (otpauth link or Base32), sealed like the password. Empty when none.</summary>
     public byte[] SealedTotp { get; set; } = [];
+    /// <summary>A short secret beside the main one, such as a card's CVV. Empty when none.</summary>
+    public byte[] SealedPin { get; set; } = [];
 
     /// <summary>The last few passwords, newest first, still sealed. Kept so a botched change on a site loses nothing.</summary>
     public List<PasswordVersion> History { get; set; } = [];
@@ -36,3 +42,5 @@ public sealed class PasswordVersion
     public byte[] Sealed { get; set; } = [];
     public DateTimeOffset Until { get; set; }
 }
+
+public enum EntryKind { Login, Note, Card, Wifi, Identity }

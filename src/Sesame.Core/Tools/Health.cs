@@ -33,7 +33,7 @@ public static class Health
         var byHash = new Dictionary<string, List<Guid>>();
         try
         {
-            foreach (var e in vault.Entries)
+            foreach (var e in vault.Entries.Where(x => x.Kind == Vault.EntryKind.Login))
             {
                 string pwd = vault.RevealPassword(e);
                 var issue = Issue.None;

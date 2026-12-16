@@ -162,6 +162,11 @@ public partial class MainWindow : Window, IBridgeHost
     }
 
     internal void QaSelectFirst() { if (List.Items.Count > 0) List.SelectedIndex = 1; }
+    internal void QaSelect(string title)
+    {
+        foreach (var it in List.Items) if (it is Row r && r.Entry.Title == title) { List.SelectedItem = it; return; }
+    }
+    internal void QaNew(EntryKind k) => NewOf(k);
     internal void QaPage(string key) => ShowPage(key);
     internal void QaEdit() => OnEdit(this, new RoutedEventArgs());
     internal void QaCancelEdit() => OnCancelEdit(this, new RoutedEventArgs());
@@ -616,7 +621,7 @@ public partial class MainWindow : Window, IBridgeHost
     {
         if (_vault is null) return;
         _health = Health.Analyze(_vault);
-        int total = _vault.Entries.Count, bad = _health.Issues.Values.Count(i => i != Issue.None);
+        int total = _vault.Entries.Count(x => x.Kind == EntryKind.Login), bad = _health.Issues.Values.Count(i => i != Issue.None);
         int score = total == 0 ? 100 : (int)Math.Round(100.0 * (total - bad) / total);
 
         BuildNav(bad);
@@ -839,7 +844,7 @@ public partial class MainWindow : Window, IBridgeHost
         int weak = _health.Count(Issue.Weak), reused = _health.Count(Issue.Reused), old = _health.Count(Issue.Old);
         HealthStats.Set(
         [
-            new("\uE8D7", _vault.Entries.Count.ToString(), Loc.T("Logins", "Kayıt"), Tone.Accent),
+            new("\uE8D7", _vault.Entries.Count(x => x.Kind == EntryKind.Login).ToString(), Loc.T("Logins", "Giriş"), Tone.Accent),
             new("\uE7BA", weak.ToString(), Loc.T("Weak", "Zayıf"), Tone.Caution),
             new("\uE8C8", reused.ToString(), Loc.T("Reused", "Tekrar kullanılan"), Tone.Caution),
             new("\uE823", old.ToString(), Loc.T("Over a year old", "1 yıldan eski"), Tone.Caution),
@@ -987,16 +992,34 @@ public partial class MainWindow : Window, IBridgeHost
 
     private void OnNew(object sender, RoutedEventArgs e)
     {
+        // The button offers every kind; Ctrl+N goes straight to a login.
+        if (sender == NewButton && _vault is not null)
+        {
+            var menu = new ContextMenu { PlacementTarget = NewButton, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+            foreach (var k in Enum.GetValues<EntryKind>())
+            {
+                var item = new MenuItem { Header = KindName(k), Icon = new TextBlock { Text = KindGlyph(k), FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 14 } };
+                item.Click += (_, _) => NewOf(k);
+                menu.Items.Add(item);
+            }
+            menu.IsOpen = true;
+            return;
+        }
+        NewOf(EntryKind.Login);
+    }
+
+    private void NewOf(EntryKind kind)
+    {
         if (_vault is null || !ConfirmLeave()) return;
         if (_page is not ("vault" or "fav")) ShowPage("vault");
         _reselecting = true; List.SelectedItem = null; _reselecting = false;
-        Edit(new Entry(), isNew: true);
-        SetPassword(PasswordGenerator.Generate());
+        Edit(new Entry { Kind = kind }, isNew: true);
+        if (kind is EntryKind.Login or EntryKind.Wifi) SetPassword(PasswordGenerator.Generate());
         FTitle.Focus();
     }
 
     private string Snapshot() =>
-        string.Join("\u0001", FTitle.Text, FUrl.Text, FUser.Text, FNotes.Text, FTotp.Text, FFav.IsChecked, FCritical.IsChecked);
+        string.Join("\u0001", FTitle.Text, FUrl.Text, FUser.Text, FNotes.Text, FTotp.Text, FExtra.Text, FPin.Text, FFav.IsChecked, FCritical.IsChecked);
 
     /// <summary>True when the form holds something the user would lose.</summary>
     private bool IsDirty => _editing && _current is not null &&
@@ -1048,6 +1071,92 @@ public partial class MainWindow : Window, IBridgeHost
         OpenSite.IsEnabled = OriginMatch.Host(FUrl.Text) is not null;
         BigCopyUser.IsEnabled = FUser.Text.Length > 0;
         UpdateSealedHint();
+        ApplyKind(editing);
+    }
+
+    private EntryKind Kind => _current?.Kind ?? EntryKind.Login;
+
+    internal static string KindName(EntryKind k) => k switch
+    {
+        EntryKind.Note => Loc.T("Secure note", "Gizli not"),
+        EntryKind.Card => Loc.T("Card", "Kart"),
+        EntryKind.Wifi => "Wi-Fi",
+        EntryKind.Identity => Loc.T("ID", "Kimlik"),
+        _ => Loc.T("Login", "Giriş"),
+    };
+
+    internal static string KindGlyph(EntryKind k) => k switch
+    {
+        EntryKind.Note => "\uE70B", EntryKind.Card => "\uE8C7", EntryKind.Wifi => "\uE701", EntryKind.Identity => "\uE779", _ => "\uE8D7",
+    };
+
+    private string CopyMainLabel() => Kind switch
+    {
+        EntryKind.Card => Loc.T("Copy card number", "Kart numarasını kopyala"),
+        EntryKind.Identity => Loc.T("Copy ID number", "Kimlik numarasını kopyala"),
+        _ => Loc.T("Copy password", "Parolayı kopyala"),
+    };
+
+    /// <summary>One detail card for every kind: each shows only the fields it needs, with its own words.</summary>
+    private void ApplyKind(bool editing)
+    {
+        var k = Kind;
+        bool login = k == EntryKind.Login, note = k == EntryKind.Note;
+        static Visibility V(bool b) => b ? Visibility.Visible : Visibility.Collapsed;
+        LTitle.Text = k switch
+        {
+            EntryKind.Card => Loc.T("Card name", "Kart adı"),
+            EntryKind.Wifi => Loc.T("Network name", "Ağ adı"),
+            EntryKind.Identity => Loc.T("Document", "Belge"),
+            EntryKind.Note => Loc.T("Title", "Başlık"),
+            _ => Loc.T("Name", "Ad"),
+        };
+        LUser.Text = k switch
+        {
+            EntryKind.Card => Loc.T("Name on card", "Kart üzerindeki ad"),
+            EntryKind.Identity => Loc.T("Full name", "Ad soyad"),
+            _ => Loc.T("Username or email", "Kullanıcı adı veya e-posta"),
+        };
+        LPwd.Text = k switch
+        {
+            EntryKind.Card => Loc.T("Card number", "Kart numarası"),
+            EntryKind.Identity => Loc.T("ID number", "Kimlik numarası"),
+            _ => Loc.T("Password", "Parola"),
+        };
+        LExtra.Text = k == EntryKind.Card ? Loc.T("Expiry (MM/YY)", "Son kullanma (AA/YY)") : Loc.T("Valid until", "Geçerlilik tarihi");
+        LPin.Text = "CVV";
+        LNotes.Text = note ? Loc.T("Note", "Not") : Loc.T("Notes", "Notlar");
+        // A note, card or ID has no title elsewhere on the card, so its name stays editable-looking only in edit.
+        TitleRow.Visibility = V(editing);
+        LUrl.Visibility = FUrl.Visibility = V(login);
+        LUser.Visibility = UserGrid.Visibility = V(k is EntryKind.Login or EntryKind.Card or EntryKind.Identity);
+        LPwd.Visibility = PwdGrid.Visibility = V(!note);
+        GenPwd.Visibility = V(editing && k is EntryKind.Login or EntryKind.Wifi);
+        PwdMeta.Visibility = V(login);
+        if (!login) HistoryToggle.Visibility = HistoryList.Visibility = Visibility.Collapsed;
+        ExtraRow.Visibility = V(k is EntryKind.Card or EntryKind.Identity && (editing || FExtra.Text.Length > 0));
+        PinRow.Visibility = V(k == EntryKind.Card && (editing || FPin.Text.Length > 0));
+        PinView.Visibility = V(!editing);
+        FPin.Visibility = V(editing);
+        FExtra.IsReadOnly = !editing;
+        if (editing) { FExtra.ClearValue(Control.BackgroundProperty); FExtra.ClearValue(Control.BorderThicknessProperty); }
+        else { FExtra.Background = Brushes.Transparent; FExtra.BorderThickness = new Thickness(0); }
+        if (!login) TotpRow.Visibility = Visibility.Collapsed;
+        NotesRow.Visibility = V(editing || FNotes.Text.Length > 0 || note);
+        FNotes.MinHeight = note ? 180 : 72;
+        BigCopyPwd.Visibility = V(!note);
+        BigCopyPwdLabel.Text = CopyMainLabel();
+        BigCopyUser.Visibility = V(login);
+        OpenSite.Visibility = V(login);
+        if (_isNew) DetailHeading.Text = Loc.T($"New {KindName(k).ToLowerInvariant()}", $"Yeni {KindName(k).ToLower(new System.Globalization.CultureInfo("tr-TR"))}");
+        if (_isNew) DetailInitial.Text = k == EntryKind.Login ? "+" : DetailInitial.Text;
+    }
+
+    private async void OnCopyPin(object sender, RoutedEventArgs e)
+    {
+        if (_vault is null || _current is not { } c || !await MayRevealAsync(c) || _vault is null) return;
+        string pin = _editing ? FPin.Text : _vault.RevealPin(c);
+        if (pin.Length > 0) CopiedToast(SecureClipboard.CopySecret(pin), Loc.T("CVV copied", "CVV kopyalandı"));
     }
 
     private void OnEdit(object sender, RoutedEventArgs e) { SetMode(true); _snapshot = Snapshot(); FUrl.Focus(); }
@@ -1097,6 +1206,8 @@ public partial class MainWindow : Window, IBridgeHost
         UpdateSealedHint();
         FNotes.Text = isNew || _vault is null ? "" : _vault.RevealNotes(e);
         FTotp.Text = isNew || _vault is null ? "" : _vault.RevealTotp(e);
+        FExtra.Text = e.Extra;
+        FPin.Text = isNew || _vault is null ? "" : _vault.RevealPin(e);
         _totp = Totp.Parse(FTotp.Text);
         PwdMeta.Text = isNew ? "" : Loc.T($"Last changed {e.PasswordChanged.LocalDateTime:d}", $"Son değişiklik {e.PasswordChanged.LocalDateTime:d}");
         FillHistory(e, isNew);
@@ -1119,7 +1230,7 @@ public partial class MainWindow : Window, IBridgeHost
 
     private void ClearDetail()
     {
-        FTitle.Clear(); FUrl.Clear(); FUser.Clear(); FNotes.Clear(); FTotp.Clear(); _totp = null; SetPassword(""); ShowPlain(false);
+        FTitle.Clear(); FUrl.Clear(); FUser.Clear(); FNotes.Clear(); FTotp.Clear(); FExtra.Clear(); FPin.Clear(); _totp = null; SetPassword(""); ShowPlain(false);
         ShowPane(null);
     }
 
@@ -1128,9 +1239,10 @@ public partial class MainWindow : Window, IBridgeHost
     private bool SaveCurrent()
     {
         if (_vault is null || _current is null) return false;
-        if (FTitle.Text.Trim().Length == 0 && FUrl.Text.Trim().Length == 0)
+        if (FTitle.Text.Trim().Length == 0 && (Kind != EntryKind.Login || FUrl.Text.Trim().Length == 0))
         {
-            ShowToast(Loc.T("Add a name or a website, then save.", "Bir ad ya da site yaz, sonra kaydet."), problem: true);
+            ShowToast(Kind == EntryKind.Login ? Loc.T("Add a name or a website, then save.", "Bir ad ya da site yaz, sonra kaydet.")
+                                              : Loc.T("Add a name, then save.", "Bir ad yaz, sonra kaydet."), problem: true);
             FTitle.Focus();
             return false;
         }
@@ -1150,6 +1262,8 @@ public partial class MainWindow : Window, IBridgeHost
         string? pwd = _pwdDirty ? CurrentPasswordText() : null;
         if (_isNew) _vault.Add(entry, pwd ?? "", FNotes.Text);
         else _vault.Update(entry, pwd, FNotes.Text);
+        entry.Extra = FExtra.Text.Trim();
+        if (FPin.Text.Trim() != _vault.RevealPin(entry)) _vault.SetPin(entry, FPin.Text.Trim());
         if (totpText != _vault.RevealTotp(entry)) _vault.SetTotp(entry, totpText);
         try { _vault.Save(); }
         catch (Exception ex)
@@ -1572,7 +1686,7 @@ public partial class MainWindow : Window, IBridgeHost
         BigCopyPwdLabel.Text = Loc.T("Copied", "Kopyalandı");
         Motion.FadeUp(BigCopyPwd, 0, 3, 180);
         var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.4) };
-        t.Tick += (_, _) => { t.Stop(); BigCopyPwdLabel.Text = Loc.T("Copy password", "Parolayı kopyala"); };
+        t.Tick += (_, _) => { t.Stop(); BigCopyPwdLabel.Text = CopyMainLabel(); };
         t.Start();
     }
 
@@ -1643,7 +1757,9 @@ public partial class MainWindow : Window, IBridgeHost
     {
         public Entry Entry { get; } = e;
         public string Title => Entry.Title;
-        public string Subtitle => Entry.Username.Length > 0 ? Entry.Username : Entry.Url;
+        public string Subtitle => Entry.Kind == EntryKind.Login
+            ? (Entry.Username.Length > 0 ? Entry.Username : Entry.Url)
+            : KindName(Entry.Kind) + (Entry.Username.Length > 0 ? " · " + Entry.Username : "");
         public string Initial => Entry.Title.Length > 0 ? char.ToUpper(Entry.Title[0]).ToString() : "•";
         public Visibility FavoriteVisibility => Entry.Favorite ? Visibility.Visible : Visibility.Collapsed;
         public string FixLabel => Loc.T("Fix", "Düzelt");

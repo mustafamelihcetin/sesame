@@ -142,6 +142,15 @@ public sealed class Vault : IDisposable
         e.Modified = DateTimeOffset.UtcNow;
     }
 
+    public void SetPin(Entry e, string pin)
+    {
+        EnsureOpen();
+        e.SealedPin = pin.Length == 0 ? [] : Seal(e, pin, "pin");
+        e.Modified = DateTimeOffset.UtcNow;
+    }
+
+    public string RevealPin(Entry e) => e.SealedPin.Length == 0 ? "" : Reveal(e, e.SealedPin, "pin");
+
     public string RevealTotp(Entry e) => e.SealedTotp.Length == 0 ? "" : Reveal(e, e.SealedTotp, "totp");
 
     public string RevealHistory(Entry e, PasswordVersion v) => Reveal(e, v.Sealed, "password");
