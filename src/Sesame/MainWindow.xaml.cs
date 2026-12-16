@@ -84,6 +84,8 @@ public partial class MainWindow : Window, IBridgeHost
         _pipe = new PipeServer(req => Dispatcher.InvokeAsync(() => bridge.HandleAsync(req)).Task.Unwrap(), TrustOriginAsync);
         _pipe.Start();
         _tray = new Tray(this);
+        _usb.Tick += (_, _) => UsbTick();
+        _usb.Start();
         _away.Tick += (_, _) => { _away.Stop(); if (_vault is not null && !IsActive) { Lock(); } };
         Activated += (_, _) => OnBack();
         Deactivated += (_, _) => Dispatcher.BeginInvoke(OnAway, DispatcherPriority.Background);
@@ -265,6 +267,8 @@ public partial class MainWindow : Window, IBridgeHost
         SecHelloTitle.Text = "Windows Hello";
         SecExtTitle.Text = Loc.T("Chrome extension", "Chrome eklentisi");
         SecRecTitle.Text = Loc.T("Recovery code", "Kurtarma kodu");
+        SecUsbTitle.Text = Loc.T("Automatic USB backup", "USB'ye otomatik yedek");
+        UsbOff.Content = Loc.T("Turn off", "Kapat");
         RecPrint.Content = Loc.T("Print", "Yazdır");
         RecDone.Content = Loc.T("I saved it", "Sakladım");
         RecShowHint.Text = Loc.T("Write it down or print it. Keep it away from this PC. It's shown only once.",
@@ -1499,6 +1503,13 @@ public partial class MainWindow : Window, IBridgeHost
         ExtFolder.Style = (Style)FindResource(paired ? typeof(Button) : "PrimaryButton");
         ExtUnpair.IsEnabled = paired;
         FillRecovery();
+        bool usbOn = _settings.UsbBackupId is not null;
+        SecUsbText.Text = usbOn
+            ? Loc.T("On. Plug in your backup stick and Sesame backs up by itself, quietly.", "Açık. Yedek belleğini taktığında Sesame kendiliğinden, sessizce yedekler.")
+            : Loc.T("Pick a USB stick once. Every time you plug it in, Sesame backs up by itself.", "Bir kez USB bellek seç. Her taktığında Sesame kendiliğinden yedekler.");
+        UsbPick.Content = usbOn ? Loc.T("Change stick", "Belleği değiştir") : Loc.T("Choose stick", "Bellek seç");
+        UsbPick.Style = (Style)FindResource(usbOn ? typeof(Button) : "PrimaryButton");
+        UsbOff.Visibility = usbOn ? Visibility.Visible : Visibility.Collapsed;
 
         bool admin = SystemChecks.DailyAccountIsAdmin();
         int sac = SystemChecks.SmartAppControl();
@@ -1618,17 +1629,83 @@ public partial class MainWindow : Window, IBridgeHost
         if (dlg.ShowDialog(this) != true) return;
         try
         {
-            string target = Path.Combine(dlg.FolderName, $"Sesame {DateTime.Now:yyyy-MM-dd}");
-            Directory.CreateDirectory(target);
-            File.Copy(VaultPath, Path.Combine(target, "vault.sesame"), overwrite: true);
-            File.Copy(KeyPath, Path.Combine(target, "vault.skey"), overwrite: true);
-            if (File.Exists(RecoveryPath)) File.Copy(RecoveryPath, Path.Combine(target, "vault.recovery"), overwrite: true);
-            _settings.LastBackup = DateTimeOffset.UtcNow;
-            _settings.Save(Dir);
-            Analyze();
+            BackupTo(dlg.FolderName);
             ShowToast(Loc.T("Backed up. Keep it safe.", "Yedeklendi. Güvenli yerde sakla."), 4);
         }
         catch (Exception ex) { ShowToast(Loc.T("Backup failed: ", "Yedeklenemedi: ") + ex.Message, 5, problem: true); }
+    }
+
+    /// <summary>Copies the encrypted files only; nothing is ever decrypted for a backup.</summary>
+    private void BackupTo(string folder)
+    {
+        string target = Path.Combine(folder, $"Sesame {DateTime.Now:yyyy-MM-dd}");
+        Directory.CreateDirectory(target);
+        File.Copy(VaultPath, Path.Combine(target, "vault.sesame"), overwrite: true);
+        File.Copy(KeyPath, Path.Combine(target, "vault.skey"), overwrite: true);
+        if (File.Exists(RecoveryPath)) File.Copy(RecoveryPath, Path.Combine(target, "vault.recovery"), overwrite: true);
+        _settings.LastBackup = DateTimeOffset.UtcNow;
+        _settings.Save(Dir);
+        if (_vault is not null) Analyze();
+    }
+
+    // ── Automatic USB backup ───────────────────────────────────────────────
+
+    private const string UsbMarker = "Sesame backup.id", UsbFolder = "Sesame backups";
+    private const int UsbKeep = 10;
+    private readonly DispatcherTimer _usb = new() { Interval = TimeSpan.FromSeconds(20) };
+
+    private void OnUsbPick(object sender, RoutedEventArgs e)
+    {
+        var drives = DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Removable && d.IsReady).ToList();
+        if (drives.Count == 0) { ShowToast(Loc.T("Plug in a USB stick first.", "Önce bir USB bellek tak."), problem: true); return; }
+        var d = drives[0];
+        if (drives.Count > 1)
+        {
+            var dlg = new OpenFolderDialog { Title = Loc.T("Choose the USB stick", "USB belleği seç"), InitialDirectory = d.RootDirectory.FullName };
+            if (dlg.ShowDialog(this) != true) return;
+            d = drives.FirstOrDefault(x => string.Equals(x.RootDirectory.FullName, Path.GetPathRoot(dlg.FolderName), StringComparison.OrdinalIgnoreCase))!;
+            if (d is null) { ShowToast(Loc.T("That isn't a USB stick.", "Bu bir USB bellek değil."), problem: true); return; }
+        }
+        try
+        {
+            string id = Guid.NewGuid().ToString("N");
+            File.WriteAllText(Path.Combine(d.RootDirectory.FullName, UsbMarker), id);
+            _settings.UsbBackupId = id;
+            BackupTo(Path.Combine(d.RootDirectory.FullName, UsbFolder));
+            FillSecurity();
+            string name = d.VolumeLabel is { Length: > 0 } l ? $"{l} ({d.Name.TrimEnd('\\')})" : d.Name.TrimEnd('\\');
+            ShowToast(Loc.T($"Backed up to {name}. It will back up by itself from now on.", $"{name} belleğine yedeklendi. Bundan sonra kendiliğinden yedekler."), 6);
+        }
+        catch (Exception ex) { ShowToast(Loc.T("Backup failed: ", "Yedeklenemedi: ") + ex.Message, 5, problem: true); }
+    }
+
+    private void OnUsbOff(object sender, RoutedEventArgs e)
+    {
+        _settings.UsbBackupId = null;
+        _settings.Save(Dir);
+        FillSecurity();
+    }
+
+    /// <summary>When the chosen stick is in and the vault changed since the last backup, back up quietly.</summary>
+    private void UsbTick()
+    {
+        if (_settings.UsbBackupId is not { } id || !File.Exists(VaultPath)) return;
+        try
+        {
+            var stick = DriveInfo.GetDrives().FirstOrDefault(d => d.DriveType == DriveType.Removable && d.IsReady
+                && File.Exists(Path.Combine(d.RootDirectory.FullName, UsbMarker))
+                && File.ReadAllText(Path.Combine(d.RootDirectory.FullName, UsbMarker)).Trim() == id);
+            if (stick is null) return;
+            if (_settings.LastBackup is { } last && File.GetLastWriteTimeUtc(VaultPath) <= last.UtcDateTime) return;
+            string root = Path.Combine(stick.RootDirectory.FullName, UsbFolder);
+            BackupTo(root);
+            // Keep the newest few days; older copies only take space.
+            foreach (var old in new DirectoryInfo(root).GetDirectories("Sesame *").OrderByDescending(x => x.Name).Skip(UsbKeep))
+                old.Delete(recursive: true);
+            if (IsVisible) ShowToast(Loc.T("Backed up to your USB stick", "USB belleğe yedeklendi"), 4);
+            else _tray?.Notify(Loc.T("Backed up to your USB stick", "USB belleğe yedeklendi"));
+        }
+        catch { /* a stick pulled out mid-copy just waits for next time */ }
     }
 
     // ── Browser bridge (IBridgeHost) ───────────────────────────────────────

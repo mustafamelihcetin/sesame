@@ -9,6 +9,8 @@ internal sealed class Settings
     public List<string> TrustedOrigins { get; set; } = [];
     public DateTimeOffset LastPasswordUnlock { get; set; }
     public DateTimeOffset? LastBackup { get; set; }
+    /// <summary>The USB stick chosen for automatic backups, known by a marker file on it. Null when off.</summary>
+    public string? UsbBackupId { get; set; }
 
     private static string File(string dir) => Path.Combine(dir, "settings.json");
 
