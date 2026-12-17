@@ -1,0 +1,29 @@
+﻿SESAME — LİSANS VE SORUMLULUK REDDİ
+
+Kurmadan önce lütfen oku. "Kabul ediyorum"a tıklayarak bu metni kabul etmiş olursun.
+
+1. SESAME NEDİR
+Sesame, parolalarını bu bilgisayarda şifreli bir dosyada tutan ücretsiz ve açık kaynak bir yazılımdır (MIT Lisansı). İnternete bağlanan hiçbir kodu yoktur, hiçbir yere bir şey göndermez. Kaynak kodu herkese açıktır: https://github.com/mustafamelihcetin/sesame
+
+2. SENİN SORUMLULUĞUN
+- Kasanı yalnız ana parolan, anahtar dosyan ve kurtarma kodun açabilir. Başka hiç kimse — geliştirici dahil — kasanı kurtaramaz.
+- Ana parolanı kaybedersen ve kurtarma kodun yoksa kasan açılamaz. Bir kurtarma kodu oluştur ve kâğıtta sakla.
+- Yedek al. Yedekte kasa ve anahtar dosyası birlikte durur; onu yalnız ana parolan korur. Yedeği güvenli bir yerde sakla.
+- Hiçbir parola uygulaması, bilgisayarında zaten yönetici yetkisiyle çalışan bir zararlı yazılıma karşı seni koruyamaz. Windows'u güncel tut, günlük işler için standart (yönetici olmayan) bir hesap kullan.
+
+3. GARANTİ YOKTUR
+SESAME, AÇIK YA DA ÖRTÜLÜ HİÇBİR GARANTİ OLMAKSIZIN, SATILABİLİRLİK, BELİRLİ BİR AMACA UYGUNLUK VE HAK İHLALİ OLMAMASI GARANTİLERİ DAHİL ANCAK BUNLARLA SINIRLI OLMAMAK ÜZERE "OLDUĞU GİBİ" SUNULUR.
+
+4. SORUMLULUĞUN SINIRLANDIRILMASI
+YAZARLAR YA DA TELİF HAKKI SAHİPLERİ, YAZILIMDAN YA DA YAZILIMIN KULLANIMINDAN DOĞAN HİÇBİR TALEP, ZARAR YA DA DİĞER YÜKÜMLÜLÜKTEN — KAYBOLAN, SİLİNEN YA DA ERİŞİLEMEYEN VERİ VE PAROLALAR İLE HESAPLARINA İZİNSİZ ERİŞİMDEN DOĞAN KAYIPLAR DAHİL — SÖZLEŞME, HAKSIZ FİİL YA DA BAŞKA BİR SEBEPLE HİÇBİR DURUMDA SORUMLU TUTULAMAZ.
+
+5. LİSANS
+Bu yazılım MIT Lisansı ile dağıtılır. Bağlayıcı olan, aşağıdaki İngilizce özgün metindir.
+
+Copyright (c) 2026 mustafamelihcetin
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

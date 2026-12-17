@@ -87,10 +87,12 @@ internal static class Motion
     public static void Breathe(UIElement el)
     {
         if (!On) return;
-        el.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.65, 1, TimeSpan.FromSeconds(3.2))
+        var breathe = new DoubleAnimation(0.65, 1, TimeSpan.FromSeconds(3.2))
         {
             AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut },
-        });
+        };
+        Timeline.SetDesiredFrameRate(breathe, 30); // a slow fade looks the same at 30 fps and costs half
+        el.BeginAnimation(UIElement.OpacityProperty, breathe);
     }
 
     /// <summary>A score counts up from zero to its value.</summary>

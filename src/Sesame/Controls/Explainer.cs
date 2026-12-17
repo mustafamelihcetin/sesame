@@ -106,6 +106,7 @@ internal sealed class Explainer : Grid
 
     private void Close()
     {
+        StopScene();
         if (Parent is Panel p) p.Children.Remove(this);
         _closed?.Invoke();
     }
@@ -135,6 +136,7 @@ internal sealed class Explainer : Grid
 
     private void Draw(Step s)
     {
+        StopScene();
         _stage.Children.Clear();
         double w = 484, h = 150, r = 34;
         int n = s.Glyphs.Length;
@@ -149,8 +151,8 @@ internal sealed class Explainer : Grid
         _stage.RenderTransform = slide;
         if (anim)
         {
-            slide.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(36, 0, TimeSpan.FromMilliseconds(420)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
-            _stage.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(320)));
+            Run(slide, TranslateTransform.XProperty, new DoubleAnimation(36, 0, TimeSpan.FromMilliseconds(420)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+            Run(_stage, OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(320)));
         }
 
         if (n > 1)
@@ -175,9 +177,9 @@ internal sealed class Explainer : Grid
                     _stage.Children.Add(ring);
                     var begin = TimeSpan.FromMilliseconds(600 + q * 1200 + k * 300);
                     var grow = new DoubleAnimation(1, 1.7, TimeSpan.FromSeconds(2.4)) { BeginTime = begin, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut } };
-                    st.BeginAnimation(ScaleTransform.ScaleXProperty, grow);
-                    st.BeginAnimation(ScaleTransform.ScaleYProperty, grow);
-                    ring.BeginAnimation(OpacityProperty, new DoubleAnimation(0.55, 0, TimeSpan.FromSeconds(2.4)) { BeginTime = begin, RepeatBehavior = RepeatBehavior.Forever });
+                    Run(st, ScaleTransform.ScaleXProperty, grow);
+                    Run(st, ScaleTransform.ScaleYProperty, grow);
+                    Run(ring, OpacityProperty, new DoubleAnimation(0.55, 0, TimeSpan.FromSeconds(2.4)) { BeginTime = begin, RepeatBehavior = RepeatBehavior.Forever });
                 }
 
             // Single-icon scenes get a slow orbit with a bright spark on it.
@@ -192,7 +194,7 @@ internal sealed class Explainer : Grid
                 holder.RenderTransform = spin;
                 Canvas.SetLeft(holder, cx[k] - r - 15); Canvas.SetTop(holder, h / 2 - r - 15);
                 _stage.Children.Add(holder);
-                spin.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, 360, TimeSpan.FromSeconds(7)) { RepeatBehavior = RepeatBehavior.Forever });
+                Run(spin, RotateTransform.AngleProperty, new DoubleAnimation(0, 360, TimeSpan.FromSeconds(7)) { RepeatBehavior = RepeatBehavior.Forever });
             }
 
             var face = new Grid { Width = r * 2, Height = r * 2, RenderTransformOrigin = new Point(0.5, 0.5) };
@@ -221,16 +223,16 @@ internal sealed class Explainer : Grid
                 face.Opacity = 0;
                 var delay = TimeSpan.FromMilliseconds(120 + 110 * k);
                 var up = new DoubleAnimation(0.5, 1, TimeSpan.FromMilliseconds(520)) { BeginTime = delay, EasingFunction = new BackEase { Amplitude = 0.45, EasingMode = EasingMode.EaseOut } };
-                pop.BeginAnimation(ScaleTransform.ScaleXProperty, up);
-                pop.BeginAnimation(ScaleTransform.ScaleYProperty, up);
-                face.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(260)) { BeginTime = delay });
+                Run(pop, ScaleTransform.ScaleXProperty, up);
+                Run(pop, ScaleTransform.ScaleYProperty, up);
+                Run(face, OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(260)) { BeginTime = delay });
                 if (crossed && s.Flow)
                 {
                     // The light hits the wall: the blocked icon shudders each time.
                     var shake = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromSeconds(Cycle), RepeatBehavior = RepeatBehavior.Forever, BeginTime = TimeSpan.FromMilliseconds(700) };
                     foreach (var (t, v) in new[] { (0.0, 0.0), (0.70, 0.0), (0.74, -4.0), (0.78, 4.0), (0.82, -2.0), (0.86, 0.0), (1.0, 0.0) })
                         shake.KeyFrames.Add(new LinearDoubleKeyFrame(v, KeyTime.FromPercent(t)));
-                    shift.BeginAnimation(TranslateTransform.XProperty, shake);
+                    Run(shift, TranslateTransform.XProperty, shake);
                 }
             }
         }
@@ -251,8 +253,8 @@ internal sealed class Explainer : Grid
             var fade = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromSeconds(Cycle), RepeatBehavior = RepeatBehavior.Forever, BeginTime = begin };
             foreach (var (t, v) in new[] { (0.0, 0.0), (0.1, 1.0), (0.72, 1.0), (0.86, 0.0), (1.0, 0.0) })
                 fade.KeyFrames.Add(new LinearDoubleKeyFrame(v, KeyTime.FromPercent(t)));
-            light.BeginAnimation(Canvas.LeftProperty, run);
-            light.BeginAnimation(OpacityProperty, fade);
+            Run(light, Canvas.LeftProperty, run);
+            Run(light, OpacityProperty, fade);
 
             // Each icon the light reaches lights up for a moment.
             foreach (var (face, x) in discs)
@@ -264,9 +266,26 @@ internal sealed class Explainer : Grid
                 var flash = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromSeconds(Cycle), RepeatBehavior = RepeatBehavior.Forever, BeginTime = begin };
                 foreach (var (t, v) in new[] { (0.0, 0.0), (Math.Max(0, at - 0.04), 0.0), (Math.Min(1, at + 0.02), 0.9), (Math.Min(1, at + 0.2), 0.0), (1.0, 0.0) }.OrderBy(p => p.Item1))
                     flash.KeyFrames.Add(new LinearDoubleKeyFrame(v, KeyTime.FromPercent(t)));
-                glow.BeginAnimation(System.Windows.Media.Effects.DropShadowEffect.OpacityProperty, flash);
+                Run(glow, System.Windows.Media.Effects.DropShadowEffect.OpacityProperty, flash);
             }
         }
+    }
+
+    // Every animation in the scene, so a step change or closing stops them all (forever-repeating clocks
+    // on elements that left the screen would otherwise keep ticking).
+    private readonly List<(System.Windows.Media.Animation.IAnimatable target, DependencyProperty prop)> _running = [];
+
+    private void Run(System.Windows.Media.Animation.IAnimatable target, DependencyProperty prop, AnimationTimeline anim)
+    {
+        if (anim.RepeatBehavior == RepeatBehavior.Forever) Timeline.SetDesiredFrameRate(anim, 40);
+        target.BeginAnimation(prop, anim);
+        _running.Add((target, prop));
+    }
+
+    private void StopScene()
+    {
+        foreach (var (t, p) in _running) t.BeginAnimation(p, null);
+        _running.Clear();
     }
 
     private static void FadeIn(UIElement el, int delayMs, int ms)

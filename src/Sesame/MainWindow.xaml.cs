@@ -71,6 +71,9 @@ public partial class MainWindow : Window, IBridgeHost
             RegisterHotKey(Hwnd, HotKeyId, ModControl | ModAlt | ModNoRepeat, (uint)KeyInterop.VirtualKeyFromKey(Key.P));
             HwndSource.FromHwnd(Hwnd).AddHook(WndProc);
         };
+        // Lock-screen motion stops whenever nobody can see it (tray, minimised).
+        IsVisibleChanged += (_, _) => Ambient();
+        StateChanged += (_, _) => Ambient();
         Loaded += async (_, _) =>
         {
             _helloSupported = await Hello.IsSupportedAsync();
@@ -375,12 +378,8 @@ public partial class MainWindow : Window, IBridgeHost
         VaultView.Visibility = SearchHost.Visibility = TitleActions.Visibility = Visibility.Collapsed;
         Motion.Reset(LockCard, LockGlow);
         Motion.FadeUp(LockCard, 60, 18, 480);
-        Motion.Breathe(LockGlow);
-        // The vault dial drifts round, slowly: alive, never busy.
         LockDial.BeginAnimation(OpacityProperty, null); LockDial.Opacity = 0.16;
-        if (Motion.On)
-            LockDialTurn.BeginAnimation(System.Windows.Media.RotateTransform.AngleProperty,
-                new System.Windows.Media.Animation.DoubleAnimation(0, 360, TimeSpan.FromSeconds(240)) { RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever });
+        Ambient();
         Master.Focus();
     }
 
@@ -508,6 +507,37 @@ public partial class MainWindow : Window, IBridgeHost
     private void OnExplainRisks(object sender, RoutedEventArgs e) => Explainer.Show(Root, Explainers.RiskTitle, Explainers.Risks);
     private void OnExplainExt(object sender, RoutedEventArgs e) => Explainer.Show(Root, Explainers.ExtTitle, Explainers.Extension);
 
+    // ── Ambient motion (lock screen) ───────────────────────────────────────
+
+    private bool _ambientOn;
+
+    /// <summary>
+    /// The lock screen's slow dial and breathing light run only while someone can see them: never hidden in
+    /// the tray, minimised, or once the vault is open. Both are cached as bitmaps, so a frame is a GPU
+    /// transform of a picture, not a redraw, and they tick at 20-30 fps instead of 60.
+    /// </summary>
+    private void Ambient()
+    {
+        bool want = Motion.On && IsVisible && WindowState != WindowState.Minimized && LockView.Visibility == Visibility.Visible;
+        if (want == _ambientOn) return;
+        _ambientOn = want;
+        if (want)
+        {
+            Motion.Breathe(LockGlow);
+            var turn = new System.Windows.Media.Animation.DoubleAnimation(LockDialTurn.Angle, LockDialTurn.Angle + 360, TimeSpan.FromSeconds(240))
+                { RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever };
+            System.Windows.Media.Animation.Timeline.SetDesiredFrameRate(turn, 20);
+            LockDialTurn.BeginAnimation(System.Windows.Media.RotateTransform.AngleProperty, turn);
+        }
+        else
+        {
+            double at = LockDialTurn.Angle;
+            LockDialTurn.BeginAnimation(System.Windows.Media.RotateTransform.AngleProperty, null);
+            LockDialTurn.Angle = at;
+            LockGlow.BeginAnimation(OpacityProperty, null);
+        }
+    }
+
     private void FillTrustRows()
     {
         TrustRows.Children.Clear();
@@ -631,6 +661,7 @@ public partial class MainWindow : Window, IBridgeHost
         _vault.Dispose();
         _totp = null; _totpTimer?.Stop(); _tour = false;
         _vault = null;
+        TrimMemory();
         _current = null;
         _health = null;
         List.ItemsSource = null;
@@ -656,10 +687,22 @@ public partial class MainWindow : Window, IBridgeHost
 
     // ── Vault ──────────────────────────────────────────────────────────────
 
+    /// <summary>
+    /// Unlocking derives the key with Argon2id over 1 GiB of memory; once that is done the memory is garbage.
+    /// Collect and compact it straight away so Sesame gives it back to Windows instead of holding it while it sits in the tray.
+    /// </summary>
+    private void TrimMemory() => Dispatcher.BeginInvoke(() =>
+    {
+        System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+    }, DispatcherPriority.ContextIdle);
+
     private void Opened(Vault v)
     {
         _vault = v;
+        TrimMemory();
         // "Open sesame": the dial spins to the combination, the lock card opens up, then the vault arrives piece by piece.
+        _ambientOn = false; // the spin below replaces the slow drift
         if (Motion.On)
         {
             double at = LockDialTurn.Angle;
@@ -1730,7 +1773,7 @@ public partial class MainWindow : Window, IBridgeHost
     /// Chrome only lets an app add an extension silently when it comes from the Web Store, so we walk the user
     /// through "Load unpacked": open the extensions page, show the folder, copy its path, say the three steps.
     /// </summary>
-    private void GuideExtension()
+    internal void GuideExtension()
     {
         try
         {
@@ -1772,6 +1815,7 @@ public partial class MainWindow : Window, IBridgeHost
                 vault.ChangeCredentials(n1, key);
             });
             CurPwd.Clear(); NewPwd1.Clear(); NewPwd2.Clear();
+            TrimMemory();
             _settings.LastPasswordUnlock = DateTimeOffset.UtcNow;
             _settings.Save(Dir);
             ShowToast(Loc.T("Password changed", "Parola değişti"));

@@ -54,7 +54,9 @@
         <!-- Texture in one place, like Kestrel's contour lines: the dial of a vault lock, hairlines in the accent,
              running off the lower right of the window at every size. Behind everything, never hit-testable. -->
         <Canvas Grid.RowSpan="2" Panel.ZIndex="-1" IsHitTestVisible="False" ClipToBounds="True" x:Name="TextureHost">
-            <c:DialTexture x:Name="Texture" Width="980" Height="980" Stroke="{DynamicResource Accent}" Opacity="0.06" />
+            <c:DialTexture x:Name="Texture" Width="980" Height="980" Stroke="{DynamicResource Accent}" Opacity="0.06">
+                <c:DialTexture.CacheMode><BitmapCache EnableClearType="False" SnapsToDevicePixels="False" /></c:DialTexture.CacheMode>
+            </c:DialTexture>
         </Canvas>
 
         <!-- Title bar: brand | search (centred in the free space) | lock | room for the system buttons -->
@@ -94,6 +96,7 @@
         <Grid x:Name="LockView" Grid.Row="1" ClipToBounds="True">
             <!-- A soft teal light behind the card: the one decorative moment, on the first screen. -->
             <Ellipse x:Name="LockGlow" Width="900" Height="640" IsHitTestVisible="False" Margin="0,-60,0,0">
+                <Ellipse.CacheMode><BitmapCache /></Ellipse.CacheMode>
                 <Ellipse.Fill>
                     <RadialGradientBrush>
                         <GradientStop Color="#664FB3A9" Offset="0" />
@@ -105,6 +108,8 @@
             <!-- The vault dial turns slowly behind the card; it spins open when the vault unlocks. -->
             <c:DialTexture x:Name="LockDial" Width="760" Height="760" Stroke="{DynamicResource Accent}" Opacity="0.16"
                            RenderTransformOrigin="0.5,0.5">
+                <!-- Drawn once, then only turned on the GPU. -->
+                <c:DialTexture.CacheMode><BitmapCache /></c:DialTexture.CacheMode>
                 <c:DialTexture.RenderTransform><RotateTransform x:Name="LockDialTurn" /></c:DialTexture.RenderTransform>
             </c:DialTexture>
             <Border x:Name="LockCard" Style="{StaticResource Card}" CornerRadius="21" Padding="40,28" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,8"

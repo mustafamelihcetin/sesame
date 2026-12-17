@@ -49,6 +49,8 @@ public partial class App : Application
         MainWindow = main;
         // Started with Windows: wait quietly in the tray.
         if (!e.Args.Contains("--tray")) main.Show();
+        // The installer's last page can open Sesame straight into the Chrome extension guide.
+        if (e.Args.Contains("--chrome-guide")) main.Dispatcher.BeginInvoke(main.GuideExtension, System.Windows.Threading.DispatcherPriority.ContextIdle);
     }
 
     private void ApplyPalette()
