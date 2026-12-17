@@ -3,12 +3,12 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:sys="clr-namespace:System;assembly=mscorlib">
 
-    <!-- Type scale -->
-    <sys:Double x:Key="FontDisplay">28</sys:Double>
-    <!-- Page padding; each section sets its own (40, or 20 on narrow windows). -->
-    <Thickness x:Key="PagePad">40,12,40,32</Thickness>
-    <sys:Double x:Key="FontTitle">20</sys:Double>
-    <sys:Double x:Key="FontSubtitle">16</sys:Double>
+    <!-- Golden-ratio system, shared with Kestrel. Type: each step x sqrt(phi) = 1.272 (14, 18, 23, 29, 37, 47).
+         Space: Fibonacci steps (8, 13, 21, 34, 55). Captions stay at 12 for legibility. -->
+    <sys:Double x:Key="FontDisplay">29</sys:Double>
+    <Thickness x:Key="PagePad">34,13,34,34</Thickness>
+    <sys:Double x:Key="FontTitle">23</sys:Double>
+    <sys:Double x:Key="FontSubtitle">18</sys:Double>
     <sys:Double x:Key="FontBody">14</sys:Double>
     <sys:Double x:Key="FontCaption">12</sys:Double>
 
@@ -21,10 +21,13 @@
     <SolidColorBrush x:Key="Info" Color="#6EB6FF" />
 
     <FontFamily x:Key="IconFont">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+    <!-- Display face, as in Kestrel: DM Serif Display (OFL, bundled) for page and hero headlines only. -->
+    <FontFamily x:Key="DisplayFont">pack://application:,,,/Fonts/#DM Serif Display, Segoe UI Variable Display</FontFamily>
 
     <Style x:Key="Display" TargetType="TextBlock">
-        <Setter Property="FontSize" Value="{StaticResource FontDisplay}" />
-        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="FontFamily" Value="{StaticResource DisplayFont}" />
+        <Setter Property="FontSize" Value="37" />
+        <Setter Property="FontWeight" Value="Normal" />
         <Setter Property="TextWrapping" Value="Wrap" />
     </Style>
     <Style x:Key="Title" TargetType="TextBlock">
@@ -68,8 +71,8 @@
         <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="14" />
-        <Setter Property="Padding" Value="18,16" />
+        <Setter Property="CornerRadius" Value="13" />
+        <Setter Property="Padding" Value="21,21" />
     </Style>
 
     <Style x:Key="Badge" TargetType="Border">
@@ -243,10 +246,12 @@
         </ControlTemplate.Triggers>
     </ControlTemplate>
 
+    <!-- Navigation rail (as in Kestrel): icon over a short label, the count in the tooltip. -->
     <Style x:Key="NavItem" TargetType="ListBoxItem">
-        <Setter Property="MinHeight" Value="40" />
-        <Setter Property="Padding" Value="14,0" />
-        <Setter Property="Margin" Value="6,1" />
+        <Setter Property="MinHeight" Value="58" />
+        <Setter Property="Padding" Value="2,8" />
+        <Setter Property="Margin" Value="4,2" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
         <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocus}" />
         <Setter Property="Template" Value="{StaticResource RowTemplate}" />

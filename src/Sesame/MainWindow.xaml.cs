@@ -267,7 +267,7 @@ public partial class MainWindow : Window, IBridgeHost
         GenModeChars.Content = Loc.T("Characters", "Karakter");
         GenModeWords.Content = Loc.T("Words", "Kelime");
         GenSymbols.Content = Loc.T("Include symbols (!@#…)", "Simge ekle (!@#…)");
-        HealthHeader.Text = Loc.T("Health", "Sağlık");
+        HealthKicker.Text = Loc.T("Password health", "Parola sağlığı");
         HealthEmptyText.Text = Loc.T("All passwords look good.", "Bütün parolalar iyi görünüyor.");
         VaultHeader.Text = Loc.T("Vault", "Kasa");
         RailLabel.Text = Loc.T("Password health", "Parola sağlığı");
@@ -371,10 +371,16 @@ public partial class MainWindow : Window, IBridgeHost
         Working.Visibility = Visibility.Collapsed;
         UnlockButton.IsEnabled = HelloButton.IsEnabled = true;
         LockView.Visibility = Visibility.Visible;
+        TextureHost.Visibility = Visibility.Collapsed; // the lock dial stands alone
         VaultView.Visibility = SearchHost.Visibility = TitleActions.Visibility = Visibility.Collapsed;
         Motion.Reset(LockCard, LockGlow);
         Motion.FadeUp(LockCard, 60, 18, 480);
         Motion.Breathe(LockGlow);
+        // The vault dial drifts round, slowly: alive, never busy.
+        LockDial.BeginAnimation(OpacityProperty, null); LockDial.Opacity = 0.16;
+        if (Motion.On)
+            LockDialTurn.BeginAnimation(System.Windows.Media.RotateTransform.AngleProperty,
+                new System.Windows.Media.Animation.DoubleAnimation(0, 360, TimeSpan.FromSeconds(240)) { RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever });
         Master.Focus();
     }
 
@@ -653,7 +659,15 @@ public partial class MainWindow : Window, IBridgeHost
     private void Opened(Vault v)
     {
         _vault = v;
-        // "Open sesame": the lock card opens up, then the vault arrives piece by piece.
+        // "Open sesame": the dial spins to the combination, the lock card opens up, then the vault arrives piece by piece.
+        if (Motion.On)
+        {
+            double at = LockDialTurn.Angle;
+            var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+            LockDialTurn.BeginAnimation(System.Windows.Media.RotateTransform.AngleProperty,
+                new System.Windows.Media.Animation.DoubleAnimation(at, at + 140, TimeSpan.FromMilliseconds(520)) { EasingFunction = ease });
+            LockDial.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0.16, 0, TimeSpan.FromMilliseconds(520)));
+        }
         Motion.Open(LockCard, LockGlow, () =>
         {
             LockView.Visibility = Visibility.Collapsed;
@@ -665,6 +679,7 @@ public partial class MainWindow : Window, IBridgeHost
         });
         if (!Motion.On) LockView.Visibility = Visibility.Collapsed;
         VaultView.Visibility = SearchHost.Visibility = TitleActions.Visibility = Visibility.Visible;
+        TextureHost.Visibility = Visibility.Visible;
         ClearDetail();
         _page = "vault"; _favOnly = false;
         Analyze();
@@ -743,6 +758,28 @@ public partial class MainWindow : Window, IBridgeHost
             pill.Child = row;
             StatusPills.Children.Add(pill);
         }
+        // Backups: a gentle reminder in the same row, only when one is due; one click backs up.
+        if (_settings.LastBackup is not { } lb || DateTimeOffset.UtcNow - lb > TimeSpan.FromDays(30))
+        {
+            var chip = new Button { Style = (Style)FindResource("RowButton"), Padding = new Thickness(0), Margin = new Thickness(0, 0, 6, 0) };
+            var b = new Border { CornerRadius = new CornerRadius(11), Padding = new Thickness(9, 3, 11, 3), BorderThickness = new Thickness(1) };
+            b.SetResourceReference(Border.BorderBrushProperty, "Caution");
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            var i = new TextBlock { Text = "\uE88E", FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
+            i.SetResourceReference(TextBlock.FontFamilyProperty, "IconFont");
+            i.SetResourceReference(TextBlock.ForegroundProperty, "Caution");
+            row.Children.Add(i);
+            row.Children.Add(new TextBlock
+            {
+                Text = _settings.LastBackup is null ? Loc.T("Back up now", "Şimdi yedekle") : Loc.T("Backup is over a month old", "Yedek bir aydan eski"),
+                FontSize = 12, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
+            });
+            b.Child = row;
+            chip.Content = b;
+            chip.Click += (_, _) => OnBackup(chip, new RoutedEventArgs());
+            System.Windows.Automation.AutomationProperties.SetName(chip, Loc.T("Back up", "Yedekle"));
+            StatusPills.Children.Add(chip);
+        }
     }
 
     // ── Navigation ─────────────────────────────────────────────────────────
@@ -757,16 +794,14 @@ public partial class MainWindow : Window, IBridgeHost
         _building = true;
         var items = new List<NavRow>
         {
-            new("vault", "\uE8F1", Loc.T("Vault", "Kasa"), _vault.Entries.Count.ToString()),
-            new("fav", "\uE734", Loc.T("Favourites", "Sık kullanılanlar"), _vault.Entries.Count(e => e.Favorite) is int f && f > 0 ? f.ToString() : ""),
+            new("vault", "\uE8F1", Loc.T("Vault", "Kasa"), _vault.Entries.Count.ToString(), shortLabel: Loc.T("Vault", "Kasa")),
+            new("fav", "\uE734", Loc.T("Favourites", "Sık kullanılanlar"), _vault.Entries.Count(e => e.Favorite) is int f && f > 0 ? f.ToString() : "", shortLabel: Loc.T("Favourites", "Favoriler")),
             new("health", "\uE95E", Loc.T("Health", "Sağlık"), issues > 0 ? issues.ToString() : "", issues > 0),
-            new("gen", "\uE895", Loc.T("Generator", "Parola üretici"), ""),
+            new("gen", "\uE895", Loc.T("Generator", "Parola üretici"), "", shortLabel: Loc.T("Generator", "Üretici")),
             new("security", "\uEA18", Loc.T("Security", "Güvenlik"), ""),
         };
-        if (_vault.Trash.Count > 0) items.Add(new("trash", "\uE74D", Loc.T("Trash", "Çöp kutusu"), _vault.Trash.Count.ToString()));
+        if (_vault.Trash.Count > 0) items.Add(new("trash", "\uE74D", Loc.T("Trash", "Çöp kutusu"), _vault.Trash.Count.ToString(), shortLabel: Loc.T("Trash", "Çöp")));
         else if (_page == "trash") _page = "vault";
-        bool narrow = RailColumn.Width.Value < 100;
-        foreach (var i in items) i.Narrow = narrow;
         Nav.ItemsSource = items;
         Nav.SelectedItem = items.First(i => i.Key == _page);
         _building = false;
@@ -912,10 +947,13 @@ public partial class MainWindow : Window, IBridgeHost
         TourButton.Content = _tour ? Loc.T("Next one", "Sıradaki") : Loc.T("Fix them one by one", "Tek tek düzelt");
         RecordScore(score);
         HealthEmpty.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        HealthHeader.Text = rows.Count == 0 ? Loc.T("All in good shape", "Hepsi sağlam")
+                          : rows.Count == 1 ? Loc.T("One password to improve", "Bir parola iyileşebilir")
+                          : Loc.T($"{rows.Count} passwords to improve", $"{rows.Count} parola iyileşebilir");
         HealthSummary.Text = rows.Count == 0
             ? Loc.T("Every password is strong, unique and fresh.", "Bütün parolalar güçlü, tek ve güncel.")
-            : Loc.T($"{rows.Count} passwords are worth changing. Open one, make a new password, then change it on the site too.",
-                    $"{rows.Count} parolayı değiştirmek iyi olur. Birini aç, yeni parola üret, sonra sitede de değiştir.");
+            : Loc.T("Weakest first: a new password is ready each time, then change it on the site too.",
+                    "En zayıfından başla: her seferinde yeni bir parola hazır olur, sonra sitede de değiştir.");
     }
 
     // ── Fix tour and progress ──────────────────────────────────────────────
@@ -1042,13 +1080,14 @@ public partial class MainWindow : Window, IBridgeHost
     private void OnSizeChanged(object sender, SizeChangedEventArgs e)
     {
         bool narrow = ActualWidth < 1000;
-        RailColumn.Width = new GridLength(narrow ? 56 : 220);
+        // The dial sits low and right, about a third of it off the window, like Kestrel's terrain.
+        Canvas.SetLeft(Texture, ActualWidth - Texture.Width * 0.62);
+        Canvas.SetTop(Texture, ActualHeight - Texture.Height * 0.58);
         ListColumn.Width = new GridLength(ActualWidth < 860 ? 260 : 340);
         LockLabel.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
         ToolTipService.SetToolTip(LockButton, LockLabel.Text);
         System.Windows.Automation.AutomationProperties.SetName(LockButton, LockLabel.Text);
-        RailCard.Visibility = BackupButton.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
-        if (_vault is not null && Nav.ItemsSource is IEnumerable<NavRow> items && items.First().Narrow != narrow) BuildNav(_health?.Issues.Values.Count(i => i != Issue.None) ?? 0);
+
     }
 
     private void OnListRightDown(object sender, MouseButtonEventArgs e)
@@ -1766,7 +1805,7 @@ public partial class MainWindow : Window, IBridgeHost
         if (File.Exists(RecoveryPath)) File.Copy(RecoveryPath, Path.Combine(target, "vault.recovery"), overwrite: true);
         _settings.LastBackup = DateTimeOffset.UtcNow;
         _settings.Save(Dir);
-        if (_vault is not null) Analyze();
+        if (_vault is not null) { Analyze(); FillPills(); }
     }
 
     // ── Automatic USB backup ───────────────────────────────────────────────
@@ -1990,15 +2029,15 @@ public partial class MainWindow : Window, IBridgeHost
         public string IssueText => IssueSentence(issue, hint: false);
     }
 
-    private sealed class NavRow(string key, string glyph, string label, string status, bool alert = false)
+    private sealed class NavRow(string key, string glyph, string label, string status, bool alert = false, string? shortLabel = null)
     {
         public string Key { get; } = key;
         public string Glyph { get; } = glyph;
         public string Label { get; } = label;
+        public string Short { get; } = shortLabel ?? label;
         public string Status { get; } = status;
-        public bool Narrow { get; set; }
+        public string Tip => Status.Length > 0 ? $"{Label}  {Status}" : Label;
         public Visibility AlertVisibility => alert ? Visibility.Visible : Visibility.Collapsed;
-        public Visibility LabelVisibility => Narrow ? Visibility.Collapsed : Visibility.Visible;
         public override string ToString() => Status.Length > 0 ? $"{Label}, {Status}" : Label;
     }
 

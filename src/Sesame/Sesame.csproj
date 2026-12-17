@@ -23,6 +23,8 @@
     <Resource Include="Assets\sesame.ico" />
     <Resource Include="Assets\sesame.png" />
     <Resource Include="Assets\family\*.ico" />
+    <!-- DM Serif Display (OFL, Fonts/OFL-DMSerifDisplay.txt): page and hero headlines, as in Kestrel. -->
+    <Resource Include="Fonts\DMSerifDisplay-Regular.ttf" />
   </ItemGroup>
 
   <ItemGroup>
