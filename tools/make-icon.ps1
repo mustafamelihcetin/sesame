@@ -9,10 +9,14 @@ function C($a, $r, $g, $b) { [System.Drawing.Color]::FromArgb($a, $r, $g, $b) }
 function P([double]$x, [double]$y, [double]$s) { New-Object System.Drawing.PointF ([single]($x * $s)), ([single]($y * $s)) }
 
 function Squircle([single]$m, [single]$w, [single]$d) {
+    # The family's plate, as on Kestrel, Dusk and Lupa: a superellipse |x|^p + |y|^p = 1 (p = 3.4), not a rounded square.
     $sq = New-Object System.Drawing.Drawing2D.GraphicsPath
-    $sq.AddArc($m, $m, $d, $d, 180, 90); $sq.AddArc($m + $w - $d, $m, $d, $d, 270, 90)
-    $sq.AddArc($m + $w - $d, $m + $w - $d, $d, $d, 0, 90); $sq.AddArc($m, $m + $w - $d, $d, $d, 90, 90)
-    $sq.CloseFigure(); $sq
+    $r = $w / 2; $c = $m + $r; $p = 3.4; $n = 240
+    $pts = for ($i = 0; $i -lt $n; $i++) {
+        $a = 2 * [Math]::PI * $i / $n; $co = [Math]::Cos($a); $si = [Math]::Sin($a)
+        New-Object System.Drawing.PointF ([single]($c + $r * [Math]::Sign($co) * [Math]::Pow([Math]::Abs($co), 2 / $p))), ([single]($c + $r * [Math]::Sign($si) * [Math]::Pow([Math]::Abs($si), 2 / $p)))
+    }
+    $sq.AddPolygon([System.Drawing.PointF[]]$pts); $sq
 }
 
 function Seed([double]$s, [double]$dy) {
@@ -36,7 +40,7 @@ function New-Frame([int]$size) {
     $g.Clear([System.Drawing.Color]::Transparent)
     $tiny = $size -le 24
 
-    $m = [single]($s * 0.01); $w = [single]($s - 2 * $m)
+    $m = [single]($s * 0.045); $w = [single]($s - 2 * $m)
     $sq = Squircle $m $w ([single]($s * 0.45))
     $rect = New-Object System.Drawing.RectangleF 0, 0, $s, $s
     $bg = New-Object System.Drawing.Drawing2D.LinearGradientBrush $rect, (C 255 72 178 166), (C 255 18 92 86), 60
@@ -50,6 +54,8 @@ function New-Frame([int]$size) {
     $g.FillPath($gb, $glow)
     $g.ResetClip()
 
+    # The symbol sits inside the plate's margin: scaled about the centre so the seed's tip clears the edge.
+    $g.TranslateTransform([single]($s / 2), [single]($s / 2)); $g.ScaleTransform([single]0.86, [single]0.86); $g.TranslateTransform([single](-$s / 2), [single](-$s / 2))
     # Soft shadow, then the keep in cream
     if (-not $tiny) {
         $sh = Seed $s 0.025
