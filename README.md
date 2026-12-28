@@ -62,7 +62,7 @@ dotnet test
 dotnet publish src/Sesame -c Release -r win-x64 --self-contained -p:PublishSingleFile=true
 ```
 
-Icon: `tools/make-icon.ps1`.
+Icon: `src/Sesame/Assets/sesame.svg`.
 
 ---
 

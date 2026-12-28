@@ -6,7 +6,7 @@
 }
 @media (prefers-color-scheme: light) {
   :root { --bg: #f3f3f3; --card: #ffffff; --card-hover: #f7f7f7; --line: #e3e3e3; --text: #1b1b1b; --muted: #5f5f5f;
-          --accent: #1f6f68; --accent-soft: rgba(31, 111, 104, .12); --on-accent: #ffffff; --caution: #9a5b0b; color-scheme: light; }
+          --accent: #026d62; --accent-soft: rgba(31, 111, 104, .12); --on-accent: #ffffff; --caution: #9a5b0b; color-scheme: light; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; width: 360px; background: var(--bg); color: var(--text);

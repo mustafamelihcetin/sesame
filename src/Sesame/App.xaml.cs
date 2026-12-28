@@ -57,7 +57,7 @@ public partial class App : Application
     {
         bool hc = SystemParameters.HighContrast;
         bool light = IsLightTheme();
-        Color accent = hc ? SystemColors.HighlightColor : light ? Color.FromRgb(0x1F, 0x6F, 0x68) : Color.FromRgb(0x4F, 0xB3, 0xA9);
+        Color accent = hc ? SystemColors.HighlightColor : light ? Color.FromRgb(0x02, 0x6D, 0x62) : Color.FromRgb(0x4F, 0xB3, 0xA9);
         Set("Accent", accent);
         Set("AccentSoft", Color.FromArgb(0x33, accent.R, accent.G, accent.B));
         Set("Success", hc ? SystemColors.WindowTextColor : light ? Color.FromRgb(0x0F, 0x7B, 0x45) : Color.FromRgb(0x4C, 0xC3, 0x8A));
@@ -67,7 +67,7 @@ public partial class App : Application
         // Fluent controls (check boxes, sliders, focus lines) take the brand teal, not the Windows accent colour.
         if (!hc)
         {
-            Color strong = light ? Color.FromRgb(0x1F, 0x6F, 0x68) : Color.FromRgb(0x4F, 0xB3, 0xA9);
+            Color strong = light ? Color.FromRgb(0x02, 0x6D, 0x62) : Color.FromRgb(0x4F, 0xB3, 0xA9);
             foreach (var key in new[] { "AccentFillColorDefaultBrush", "AccentTextFillColorPrimaryBrush", "AccentTextFillColorSecondaryBrush", "AccentTextFillColorTertiaryBrush" })
                 Set(key, strong);
             Set("AccentFillColorSecondaryBrush", Color.FromArgb(0xE6, strong.R, strong.G, strong.B));
@@ -75,7 +75,7 @@ public partial class App : Application
             Set("TextOnAccentFillColorPrimaryBrush", light ? Colors.White : Color.FromRgb(0x06, 0x1E, 0x1B));
             // The Fluent theme reads the system accent keys directly.
             Color Mix(Color c, Color to, double t) => Color.FromRgb((byte)(c.R + (to.R - c.R) * t), (byte)(c.G + (to.G - c.G) * t), (byte)(c.B + (to.B - c.B) * t));
-            var teal = Color.FromRgb(0x2E, 0x96, 0x8C);
+            var teal = Color.FromRgb(0x15, 0x73, 0x65);
             Resources[SystemColors.AccentColorKey] = teal;
             Resources[SystemColors.AccentColorBrushKey] = new SolidColorBrush(teal);
             (object key, Color c)[] shades =
